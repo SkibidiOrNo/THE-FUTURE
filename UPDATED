@@ -46,13 +46,13 @@ local btnToggleRig = makeBtn(topBar, "Start 'The Future'", UDim2.new(0, 184, 0, 
 local btnPovToggle = makeBtn(topBar, "POV: 1st", UDim2.new(0, 104, 0, 38), UDim2.new(0, 192, 0, 0), Color3.fromRGB(75, 95, 165), 14)
 
 local mobPad = Instance.new("Frame")
-mobPad.Size, mobPad.Position, mobPad.BackgroundTransparency, mobPad.Visible, mobPad.Parent = UDim2.new(0, 168, 0, 276), UDim2.new(1, -184, 1, -295), 1, false, screenGui
+mobPad.Size, mobPad.Position, mobPad.BackgroundTransparency, mobPad.Visible, mobPad.Parent = UDim2.new(0, 168, 0, 210), UDim2.new(1, -184, 1, -230), 1, false, screenGui
 
-local btnLeftGrab = makeBtn(mobPad, "L-Grab\n(Hold)", UDim2.new(0, 78, 0, 62), UDim2.new(0, 0, 0, 0), Color3.fromRGB(55, 120, 210), 13)
-local btnRightGrab = makeBtn(mobPad, "R-Grab\n(Hold)", UDim2.new(0, 78, 0, 62), UDim2.new(0, 86, 0, 0), Color3.fromRGB(55, 120, 210), 13)
-local btnSprint = makeBtn(mobPad, "Sprint: OFF", UDim2.new(0, 78, 0, 48), UDim2.new(0, 0, 0, 68), Color3.fromRGB(65, 75, 95), 12)
-local btnThrow = makeBtn(mobPad, "Fling!", UDim2.new(0, 78, 0, 48), UDim2.new(0, 86, 0, 68), Color3.fromRGB(205, 65, 65), 13)
-local btnRigJump = makeBtn(mobPad, "JUMP", UDim2.new(0, 164, 0, 72), UDim2.new(0, 0, 0, 124), Color3.fromRGB(50, 175, 95), 18)
+local btnLeftGrab = makeBtn(mobPad, "L-Grab: OFF", UDim2.new(0, 80, 0, 62), UDim2.new(0, 0, 0, 0), Color3.fromRGB(55, 120, 210), 12)
+local btnRightGrab = makeBtn(mobPad, "R-Grab: OFF", UDim2.new(0, 80, 0, 62), UDim2.new(0, 86, 0, 0), Color3.fromRGB(55, 120, 210), 12)
+local btnSprint = makeBtn(mobPad, "Sprint: OFF", UDim2.new(0, 80, 0, 48), UDim2.new(0, 0, 0, 68), Color3.fromRGB(65, 75, 95), 12)
+local btnThrow = makeBtn(mobPad, "Fling!", UDim2.new(0, 80, 0, 48), UDim2.new(0, 86, 0, 68), Color3.fromRGB(205, 65, 65), 13)
+local btnRigJump = makeBtn(mobPad, "JUMP", UDim2.new(0, 166, 0, 72), UDim2.new(0, 0, 0, 124), Color3.fromRGB(50, 175, 95), 18)
 
 local crosshair = Instance.new("Frame")
 crosshair.Size, crosshair.Position = UDim2.new(0, 6, 0, 6), UDim2.new(0.5, -3, 0.5, -3)
@@ -60,33 +60,47 @@ crosshair.BackgroundColor3, crosshair.Visible, crosshair.Parent = Color3.new(1, 
 Instance.new("UICorner", crosshair).CornerRadius = UDim.new(1, 0)
 
 local rigActive, isFirstPerson, isSprinting = false, true, false
-local leftGrabHeld, rightGrabHeld = false, false
-local leftGrabObj, rightGrabObj = nil, nil
-local leftGrabDist, rightGrabDist = 5, 5
-local jumpImpulseTimer = 0
+local leftGrabOn, rightGrabOn = false, false
+local leftGrabObj, rightGrabObj, leftWallPin, rightWallPin = nil, nil, nil, nil
+local leftGrabDist, rightGrabDist = 7, 7
 local camYaw, camPitch = 0, 0
 local lookingTouch = nil
+local rigPos = Vector3.zero
+local rigVel = Vector3.zero
+local rigGrounded = false
+local savedPlayerCF = nil
+
+local function setLeftGrab(state)
+	leftGrabOn = state
+	btnLeftGrab.Text = leftGrabOn and "L-Grab: ON" or "L-Grab: OFF"
+	btnLeftGrab.BackgroundColor3 = leftGrabOn and Color3.fromRGB(235, 165, 45) or Color3.fromRGB(55, 120, 210)
+	if not leftGrabOn then leftGrabObj = nil; leftWallPin = nil end
+end
+
+local function setRightGrab(state)
+	rightGrabOn = state
+	btnRightGrab.Text = rightGrabOn and "R-Grab: ON" or "R-Grab: OFF"
+	btnRightGrab.BackgroundColor3 = rightGrabOn and Color3.fromRGB(235, 165, 45) or Color3.fromRGB(55, 120, 210)
+	if not rightGrabOn then rightGrabObj = nil; rightWallPin = nil end
+end
+
 local function triggerCustomRigJump()
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	if hum and root then
-		hum.Jump = true
-		if hum.FloorMaterial ~= Enum.Material.Air then
-			root.AssemblyLinearVelocity = Vector3.new(root.AssemblyLinearVelocity.X, 54, root.AssemblyLinearVelocity.Z)
-			jumpImpulseTimer = 0.35
-		end
+	if not rigActive then return end
+	if rigGrounded or leftWallPin or rightWallPin then
+		setLeftGrab(false); setRightGrab(false)
+		rigVel = Vector3.new(rigVel.X, 46, rigVel.Z)
+		rigGrounded = false
 	end
 end
 
 local function toggleSprintState(forceState)
-	if forceState ~= nil then isSprinting = forceState else isSprinting = not isSprinting end
+	isSprinting = (forceState ~= nil) and forceState or (not isSprinting)
 	btnSprint.Text = isSprinting and "Sprint: ON" or "Sprint: OFF"
 	btnSprint.BackgroundColor3 = isSprinting and Color3.fromRGB(225, 145, 35) or Color3.fromRGB(65, 75, 95)
-	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-	if hum then hum.WalkSpeed = isSprinting and 30 or 16 end
 end
 
+btnLeftGrab.MouseButton1Click:Connect(function() setLeftGrab(not leftGrabOn) end)
+btnRightGrab.MouseButton1Click:Connect(function() setRightGrab(not rightGrabOn) end)
 btnSprint.MouseButton1Click:Connect(function() toggleSprintState() end)
 btnPovToggle.MouseButton1Click:Connect(function()
 	isFirstPerson = not isFirstPerson
@@ -99,34 +113,20 @@ UserInputService.InputBegan:Connect(function(inp, gp)
 	if inp.KeyCode == Enum.KeyCode.Space then triggerCustomRigJump()
 	elseif inp.KeyCode == Enum.KeyCode.LeftShift then toggleSprintState(true) end
 	if gp then return end
-	if inp.KeyCode == Enum.KeyCode.Q then leftGrabHeld = true
-	elseif inp.KeyCode == Enum.KeyCode.E then rightGrabHeld = true
+	if inp.KeyCode == Enum.KeyCode.Q then setLeftGrab(not leftGrabOn)
+	elseif inp.KeyCode == Enum.KeyCode.E then setRightGrab(not rightGrabOn)
 	elseif inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton2 then
-		if inp.UserInputType == Enum.UserInputType.MouseButton2 or inp.Position.X > (camera.ViewportSize.X * 0.32) then
-			lookingTouch = inp
-		end
+		if inp.UserInputType == Enum.UserInputType.MouseButton2 or inp.Position.X > (camera.ViewportSize.X * 0.32) then lookingTouch = inp end
 	end
 end)
-
 UserInputService.InputChanged:Connect(function(inp)
-	if not rigActive then return end
-	if inp == lookingTouch or inp.UserInputType == Enum.UserInputType.MouseMovement then
-		camYaw -= inp.Delta.X * 0.0065
-		camPitch -= inp.Delta.Y * 0.0065
+	if rigActive and (inp == lookingTouch or inp.UserInputType == Enum.UserInputType.MouseMovement) then
+		camYaw -= inp.Delta.X * 0.0065; camPitch -= inp.Delta.Y * 0.0065
 	end
 end)
-
 UserInputService.InputEnded:Connect(function(inp)
-	if inp.KeyCode == Enum.KeyCode.LeftShift then toggleSprintState(false)
-	elseif inp.KeyCode == Enum.KeyCode.Q then leftGrabHeld = false; leftGrabObj = nil
-	elseif inp.KeyCode == Enum.KeyCode.E then rightGrabHeld = false; rightGrabObj = nil
-	elseif inp == lookingTouch then lookingTouch = nil end
+	if inp.KeyCode == Enum.KeyCode.LeftShift then toggleSprintState(false) elseif inp == lookingTouch then lookingTouch = nil end
 end)
-
-btnLeftGrab.InputBegan:Connect(function() leftGrabHeld = true; btnLeftGrab.BackgroundColor3 = Color3.fromRGB(235, 165, 45) end)
-btnLeftGrab.InputEnded:Connect(function() leftGrabHeld = false; leftGrabObj = nil; btnLeftGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end)
-btnRightGrab.InputBegan:Connect(function() rightGrabHeld = true; btnRightGrab.BackgroundColor3 = Color3.fromRGB(235, 165, 45) end)
-btnRightGrab.InputEnded:Connect(function() rightGrabHeld = false; rightGrabObj = nil; btnRightGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end)
 local f3xLimbs = {}
 local rigConn = nil
 
@@ -138,12 +138,16 @@ local function destroyF3XLimbs(endpoint)
 		pcall(function() endpoint:InvokeServer("Remove", list) end)
 	end
 	f3xLimbs = {}
+	setLeftGrab(false); setRightGrab(false)
 	camera.CameraType = Enum.CameraType.Custom
 	crosshair.Visible, mobPad.Visible = false, false
 	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if root then
+		root.Anchored = false
+		if savedPlayerCF then root.CFrame = CFrame.new(rigPos + Vector3.new(0, 3, 0)) end
+	end
 	if char then
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		if hum then hum.WalkSpeed = 16 end
 		for _, p in ipairs(char:GetDescendants()) do
 			if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.LocalTransparencyModifier = 0
 			elseif p:IsA("Decal") then p.Transparency = 0 end
@@ -174,7 +178,7 @@ local function spawnF3XMeshPart(endpoint, name, size, color, startCF, meshType, 
 	end
 	return nil
 end
-local function tryGrabTarget(origin, dir, excludeParts)
+local function tryGrabOrWall(origin, dir, excludeParts)
 	local excludeSet = {}
 	for _, p in ipairs(excludeParts) do excludeSet[p] = true end
 	local grabCenter = origin + dir * 5.0
@@ -183,89 +187,103 @@ local function tryGrabTarget(origin, dir, excludeParts)
 	ovParams.FilterDescendantsInstances = excludeParts
 
 	local nearby = workspace:GetPartBoundsInRadius(grabCenter, 5.0, ovParams)
-	local bestPart, bestDist = nil, math.huge
+	local bestUnanchored, bestDist = nil, math.huge
 	for _, part in ipairs(nearby) do
 		if part:IsA("BasePart") and not part.Anchored and not excludeSet[part] then
 			local d = (part.Position - origin).Magnitude
-			if d < bestDist then bestDist = d; bestPart = part end
+			if d < bestDist then bestDist = d; bestUnanchored = part end
 		end
 	end
-	if bestPart then return bestPart, math.clamp(bestDist, 2.5, 9.0) end
-	return nil, 5.0
+	if bestUnanchored then return bestUnanchored, nil, math.clamp(bestDist, 3.0, 9.5) end
+
+	local rParams = RaycastParams.new()
+	rParams.FilterType = Enum.RaycastFilterType.Exclude
+	rParams.FilterDescendantsInstances = excludeParts
+	local wallHit = workspace:Raycast(origin, dir * 7.5, rParams)
+	if wallHit and wallHit.Instance and wallHit.Instance.Anchored then
+		return nil, wallHit.Position, wallHit.Distance
+	end
+	return nil, nil, 6.0
 end
 
 local function flingGrabbed(obj, dir)
 	if not obj or not obj.Parent or obj.Anchored then return end
 	pcall(function()
-		obj.AssemblyLinearVelocity = dir * 90 + Vector3.new(0, 30, 0)
+		obj.AssemblyLinearVelocity = dir * 95 + Vector3.new(0, 32, 0)
 		obj.AssemblyAngularVelocity = Vector3.new(math.random(-15, 15), math.random(-15, 15), math.random(-15, 15))
 	end)
 end
 
 btnThrow.MouseButton1Click:Connect(function()
 	local look = camera.CFrame.LookVector
-	if leftGrabObj then flingGrabbed(leftGrabObj, look); leftGrabObj = nil; leftGrabHeld = false; btnLeftGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end
-	if rightGrabObj then flingGrabbed(rightGrabObj, look); rightGrabObj = nil; rightGrabHeld = false; btnRightGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end
+	if leftGrabObj then flingGrabbed(leftGrabObj, look); setLeftGrab(false) end
+	if rightGrabObj then flingGrabbed(rightGrabObj, look); setRightGrab(false) end
 end)
 
 UserInputService.InputBegan:Connect(function(inp, gp)
 	if not gp and inp.KeyCode == Enum.KeyCode.F then
 		local look = camera.CFrame.LookVector
-		if leftGrabObj then flingGrabbed(leftGrabObj, look); leftGrabObj = nil; leftGrabHeld = false end
-		if rightGrabObj then flingGrabbed(rightGrabObj, look); rightGrabObj = nil; rightGrabHeld = false end
+		if leftGrabObj then flingGrabbed(leftGrabObj, look); setLeftGrab(false) end
+		if rightGrabObj then flingGrabbed(rightGrabObj, look); setRightGrab(false) end
 	end
 end)
 local function startTheFutureRig(endpoint)
 	destroyF3XLimbs(endpoint)
 	local char = player.Character or player.CharacterAdded:Wait()
 	local root = char:WaitForChild("HumanoidRootPart")
-	local hum = char:WaitForChild("Humanoid")
+	savedPlayerCF = root.CFrame
+	rigPos = root.Position + Vector3.new(0, 7.5, 0)
+	rigVel = Vector3.zero
 
+	root.Anchored = true
+	root.CFrame = CFrame.new(rigPos.X, rigPos.Y - 40, rigPos.Z)
 	for _, p in ipairs(char:GetDescendants()) do
-		if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.LocalTransparencyModifier = 1
+		if p:IsA("BasePart") then p.LocalTransparencyModifier = 1
 		elseif p:IsA("Decal") then p.Transparency = 1 end
 	end
 
-	hum:GetPropertyChangedSignal("Jump"):Connect(function()
-		if rigActive and hum.Jump and hum.FloorMaterial ~= Enum.Material.Air then
-			root.AssemblyLinearVelocity = Vector3.new(root.AssemblyLinearVelocity.X, 54, root.AssemblyLinearVelocity.Z)
-			jumpImpulseTimer = 0.35
-		end
-	end)
+	local skinCol = Color3.fromRGB(245, 205, 48)
+	local shirtCol = Color3.fromRGB(40, 165, 65)
+	local pantsCol = Color3.fromRGB(30, 105, 210)
+	local shoeCol = Color3.fromRGB(28, 32, 38)
+	local cf0 = CFrame.new(rigPos)
 
-	local skinCol, shirtCol, pantsCol = Color3.fromRGB(245, 205, 48), Color3.fromRGB(40, 145, 65), Color3.fromRGB(35, 95, 185)
-	local cf0 = root.CFrame
-	local limbHead = spawnF3XMeshPart(endpoint, "Head", Vector3.new(1.5, 1.5, 1.5), skinCol, cf0 * CFrame.new(0, 2.35, 0), Enum.MeshType.Sphere, "http://roblox.com")
-	local limbTorso = spawnF3XMeshPart(endpoint, "Torso", Vector3.new(2.0, 2.0, 1.0), shirtCol, cf0 * CFrame.new(0, 0.7, 0), nil, nil)
+	local limbHead = spawnF3XMeshPart(endpoint, "Head", Vector3.new(2.5, 2.5, 2.5), skinCol, cf0 * CFrame.new(0, 3.6, 0), Enum.MeshType.Sphere, "http://roblox.com")
+	local torsoCore = spawnF3XMeshPart(endpoint, "TorsoCore", Vector3.new(2.8, 3.1, 1.6), shirtCol, cf0, nil, nil)
+	local torsoTop = spawnF3XMeshPart(endpoint, "TorsoTop", Vector3.new(1.5, 1.0, 1.6), shirtCol, cf0 * CFrame.new(0, 1.65, 0), nil, nil)
+	local torsoLOrb = spawnF3XMeshPart(endpoint, "TorsoL", Vector3.new(1.65, 1.65, 1.65), shirtCol, cf0 * CFrame.new(-1.1, 1.35, 0), Enum.MeshType.Sphere)
+	local torsoROrb = spawnF3XMeshPart(endpoint, "TorsoR", Vector3.new(1.65, 1.65, 1.65), shirtCol, cf0 * CFrame.new(1.1, 1.35, 0), Enum.MeshType.Sphere)
 
-	-- 3 Separate Cylinder Segments per Limb (Upper, Mid/Forearm/Shin, Hand/Foot)
-	local lArm1 = spawnF3XMeshPart(endpoint, "LArm1", Vector3.new(0.85, 0.65, 0.65), skinCol, cf0, Enum.MeshType.Cylinder)
-	local lArm2 = spawnF3XMeshPart(endpoint, "LArm2", Vector3.new(0.85, 0.60, 0.60), skinCol, cf0, Enum.MeshType.Cylinder)
-	local lArm3 = spawnF3XMeshPart(endpoint, "LArm3", Vector3.new(0.75, 0.68, 0.68), skinCol, cf0, Enum.MeshType.Cylinder)
+	local lArm1 = spawnF3XMeshPart(endpoint, "LArm1", Vector3.new(3.0, 1.05, 1.05), shirtCol, cf0, Enum.MeshType.Cylinder)
+	local lArm2 = spawnF3XMeshPart(endpoint, "LArm2", Vector3.new(3.0, 0.95, 0.95), skinCol, cf0, Enum.MeshType.Cylinder)
+	local lArm3 = spawnF3XMeshPart(endpoint, "LArm3", Vector3.new(3.0, 1.05, 1.05), skinCol, cf0, Enum.MeshType.Cylinder)
 
-	local rArm1 = spawnF3XMeshPart(endpoint, "RArm1", Vector3.new(0.85, 0.65, 0.65), skinCol, cf0, Enum.MeshType.Cylinder)
-	local rArm2 = spawnF3XMeshPart(endpoint, "RArm2", Vector3.new(0.85, 0.60, 0.60), skinCol, cf0, Enum.MeshType.Cylinder)
-	local rArm3 = spawnF3XMeshPart(endpoint, "RArm3", Vector3.new(0.75, 0.68, 0.68), skinCol, cf0, Enum.MeshType.Cylinder)
+	local rArm1 = spawnF3XMeshPart(endpoint, "RArm1", Vector3.new(3.0, 1.05, 1.05), shirtCol, cf0, Enum.MeshType.Cylinder)
+	local rArm2 = spawnF3XMeshPart(endpoint, "RArm2", Vector3.new(3.0, 0.95, 0.95), skinCol, cf0, Enum.MeshType.Cylinder)
+	local rArm3 = spawnF3XMeshPart(endpoint, "RArm3", Vector3.new(3.0, 1.05, 1.05), skinCol, cf0, Enum.MeshType.Cylinder)
 
-	local lLeg1 = spawnF3XMeshPart(endpoint, "LLeg1", Vector3.new(0.75, 0.75, 0.75), pantsCol, cf0, Enum.MeshType.Cylinder)
-	local lLeg2 = spawnF3XMeshPart(endpoint, "LLeg2", Vector3.new(0.75, 0.70, 0.70), pantsCol, cf0, Enum.MeshType.Cylinder)
-	local lLeg3 = spawnF3XMeshPart(endpoint, "LLeg3", Vector3.new(0.65, 0.78, 0.78), pantsCol, cf0, Enum.MeshType.Cylinder)
+	local lLeg1 = spawnF3XMeshPart(endpoint, "LLeg1", Vector3.new(3.0, 1.15, 1.15), pantsCol, cf0, Enum.MeshType.Cylinder)
+	local lLeg2 = spawnF3XMeshPart(endpoint, "LLeg2", Vector3.new(3.0, 1.05, 1.05), pantsCol, cf0, Enum.MeshType.Cylinder)
+	local lLeg3 = spawnF3XMeshPart(endpoint, "LLeg3", Vector3.new(3.0, 1.15, 1.15), shoeCol, cf0, Enum.MeshType.Cylinder)
 
-	local rLeg1 = spawnF3XMeshPart(endpoint, "RLeg1", Vector3.new(0.75, 0.75, 0.75), pantsCol, cf0, Enum.MeshType.Cylinder)
-	local rLeg2 = spawnF3XMeshPart(endpoint, "RLeg2", Vector3.new(0.75, 0.70, 0.70), pantsCol, cf0, Enum.MeshType.Cylinder)
-	local rLeg3 = spawnF3XMeshPart(endpoint, "RLeg3", Vector3.new(0.65, 0.78, 0.78), pantsCol, cf0, Enum.MeshType.Cylinder)
+	local rLeg1 = spawnF3XMeshPart(endpoint, "RLeg1", Vector3.new(3.0, 1.15, 1.15), pantsCol, cf0, Enum.MeshType.Cylinder)
+	local rLeg2 = spawnF3XMeshPart(endpoint, "RLeg2", Vector3.new(3.0, 1.05, 1.05), pantsCol, cf0, Enum.MeshType.Cylinder)
+	local rLeg3 = spawnF3XMeshPart(endpoint, "RLeg3", Vector3.new(3.0, 1.15, 1.15), shoeCol, cf0, Enum.MeshType.Cylinder)
 	local excludeList = { char }
 	for _, it in ipairs(f3xLimbs) do if it.part then table.insert(excludeList, it.part) end end
+	local physParams = RaycastParams.new()
+	physParams.FilterType = Enum.RaycastFilterType.Exclude
+	physParams.FilterDescendantsInstances = excludeList
 
 	camera.CameraType = Enum.CameraType.Scriptable
 	crosshair.Visible, mobPad.Visible = true, true
-	local _, initYaw, _ = root.CFrame:ToEulerAnglesYXZ()
+	local _, initYaw, _ = savedPlayerCF:ToEulerAnglesYXZ()
 	camYaw, camPitch = initYaw, 0
 
 	local function solve3SegChain(seg1, seg2, seg3, startPos, endPos, bendDir, dt, snapFast)
-		local p1 = startPos:Lerp(endPos, 0.22) + bendDir * 0.28
-		local p2 = startPos:Lerp(endPos, 0.60) + bendDir * 0.35
-		local p3 = startPos:Lerp(endPos, 0.90)
+		local p1 = startPos:Lerp(endPos, 0.20) + bendDir * 0.45
+		local p2 = startPos:Lerp(endPos, 0.55) + bendDir * 0.55
+		local p3 = startPos:Lerp(endPos, 0.88)
 		local pts = { {seg1, p1, startPos, p2}, {seg2, p2, p1, p3}, {seg3, p3, p2, endPos} }
 		local out = {}
 		for idx, info in ipairs(pts) do
@@ -273,7 +291,7 @@ local function startTheFutureRig(endpoint)
 			if limb and limb.part then
 				if snapFast then limb.pos = tgt; limb.vel = Vector3.zero
 				else
-					limb.vel = (limb.vel + (tgt - limb.pos) * 180 * dt) * math.exp(-10 * dt)
+					limb.vel = (limb.vel + (tgt - limb.pos) * 165 * dt) * math.exp(-9.5 * dt)
 					limb.pos = limb.pos + limb.vel * dt
 				end
 				local dir = (b - a).Magnitude > 0.01 and (b - a).Unit or Vector3.yAxis
@@ -285,62 +303,93 @@ local function startTheFutureRig(endpoint)
 
 	local lastSync, syncing = 0, false
 	rigConn = RunService.RenderStepped:Connect(function(dt)
-		if not root or not root.Parent then return end
-		if jumpImpulseTimer > 0 then jumpImpulseTimer -= dt end
-
-		local camRot = CFrame.fromEulerAnglesYXZ(camPitch, camYaw, 0)
-		local walkSpd = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
-		local t = os.clock()
-		local freq = isSprinting and 19 or 13
-		local jankyBob = math.sin(t * freq) * math.min(walkSpd * 0.035, 0.5) + (jumpImpulseTimer > 0 and 0.4 or 0)
-		local jankyTilt = math.cos(t * (freq - 2)) * math.min(walkSpd * 0.022, 0.25)
-
-		local headWorldPos = root.Position + Vector3.new(0, 2.35 + jankyBob, 0)
-		local headCF = CFrame.new(headWorldPos) * camRot * CFrame.Angles(0, 0, jankyTilt)
-		camera.CFrame = isFirstPerson and headCF or (CFrame.new(headWorldPos) * camRot * CFrame.new(0, 1.2, 9.5))
-
-		if limbHead and limbHead.part then limbHead.part.LocalTransparencyModifier = isFirstPerson and 1 or 0 end
-		if limbTorso and limbTorso.part then limbTorso.part.LocalTransparencyModifier = isFirstPerson and 1 or 0 end
+		dt = math.min(dt, 0.05)
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local moveVec = hum and hum.MoveDirection or Vector3.zero
+		local walkSpeed = isSprinting and 34 or 19
 		local flatYaw = CFrame.Angles(0, camYaw, 0)
-		root.CFrame = CFrame.new(root.Position) * flatYaw
-		local swing = math.sin(t * (freq - 1)) * math.min(walkSpd * 0.08, 1.1)
-		local jumpPose = (jumpImpulseTimer > 0) and 0.65 or 0
-		local torsoCF = CFrame.new(root.Position + Vector3.new(0, 0.65 + jankyBob * 0.7, 0)) * flatYaw * CFrame.Angles(math.sin(t * 9) * 0.12 - jumpPose * 0.2, 0, jankyTilt * 1.4)
-		if limbTorso then limbTorso.pos = torsoCF.Position end
+
+		local climbing = (leftWallPin ~= nil) or (rightWallPin ~= nil)
+		if climbing then
+			local climbInput = moveVec.Magnitude > 0.1 and 18 or 2.5
+			rigVel = Vector3.new(moveVec.X * 14, climbInput, moveVec.Z * 14)
+		else
+			rigVel = Vector3.new(moveVec.X * walkSpeed, rigVel.Y - 115 * dt, moveVec.Z * walkSpeed)
+		end
+
+		local horizStep = Vector3.new(rigVel.X, 0, rigVel.Z) * dt
+		if horizStep.Magnitude > 0.001 then
+			local wHit = workspace:Raycast(rigPos, horizStep.Unit * (horizStep.Magnitude + 1.8), physParams)
+			if not wHit then rigPos += horizStep end
+		end
+
+		rigPos += Vector3.new(0, rigVel.Y * dt, 0)
+		local gHit = workspace:Raycast(rigPos, Vector3.new(0, -11.5, 0), physParams)
+		if gHit and rigVel.Y <= 0 and (rigPos.Y - gHit.Position.Y) <= 9.6 then
+			rigPos = Vector3.new(rigPos.X, gHit.Position.Y + 9.5, rigPos.Z)
+			rigVel = Vector3.new(rigVel.X, 0, rigVel.Z)
+			rigGrounded = true
+		else rigGrounded = false end
+		local camRot = CFrame.fromEulerAnglesYXZ(camPitch, camYaw, 0)
+		local walkSpd = Vector3.new(rigVel.X, 0, rigVel.Z).Magnitude
+		local t = os.clock()
+		local freq = isSprinting and 17 or 11
+		local jankyBob = math.sin(t * freq) * math.min(walkSpd * 0.035, 0.75)
+		local jankyTilt = math.cos(t * (freq - 2)) * math.min(walkSpd * 0.02, 0.25)
+
+		local headWorldPos = rigPos + Vector3.new(0, 3.6 + jankyBob, 0)
+		local headCF = CFrame.new(headWorldPos) * camRot * CFrame.Angles(0, 0, jankyTilt)
+		camera.CFrame = isFirstPerson and headCF or (CFrame.new(headWorldPos) * camRot * CFrame.new(0, 2.0, 15.0))
+
+		local torsoParts = { limbHead, torsoCore, torsoTop, torsoLOrb, torsoROrb }
+		for _, tp in ipairs(torsoParts) do if tp and tp.part then tp.part.LocalTransparencyModifier = isFirstPerson and 1 or 0 end end
+
+		local swing = math.sin(t * (freq - 1)) * math.min(walkSpd * 0.11, 2.4)
+		local torsoCF = CFrame.new(rigPos + Vector3.new(0, jankyBob * 0.7, 0)) * flatYaw * CFrame.Angles(math.sin(t * 8) * 0.1, 0, jankyTilt * 1.4)
+		local cfTorsoTop = torsoCF * CFrame.new(0, 1.65, 0)
+		local cfTorsoL = torsoCF * CFrame.new(-1.1, 1.35, 0)
+		local cfTorsoR = torsoCF * CFrame.new(1.1, 1.35, 0)
 
 		local lookDir, rightDir = camRot.LookVector, camRot.RightVector
-		local lShoulder = (torsoCF * CFrame.new(-1.35, 0.75, 0)).Position
-		local rShoulder = (torsoCF * CFrame.new(1.35, 0.75, 0)).Position
+		local lShoulder = (torsoCF * CFrame.new(-1.75, 1.35, 0)).Position
+		local rShoulder = (torsoCF * CFrame.new(1.75, 1.35, 0)).Position
 
-		local lHandTarget, lSnap = (torsoCF * CFrame.new(-1.55, -1.15, -swing * 0.9 - jumpPose)).Position, false
-		if leftGrabHeld then
-			if not leftGrabObj then leftGrabObj, leftGrabDist = tryGrabTarget(headWorldPos, lookDir, excludeList) end
+		local lHandTarget, lSnap = (torsoCF * CFrame.new(-2.1, -4.5, -swing * 1.2)).Position, false
+		if leftGrabOn then
+			if not leftGrabObj and not leftWallPin then leftGrabObj, leftWallPin, leftGrabDist = tryGrabOrWall(headWorldPos, lookDir, excludeList) end
 			if leftGrabObj and leftGrabObj.Parent and not leftGrabObj.Anchored then
 				lHandTarget = leftGrabObj.Position; lSnap = true
-				local holdPos = headWorldPos + lookDir * leftGrabDist + rightDir * -0.8
-				leftGrabObj.AssemblyLinearVelocity = (holdPos - leftGrabObj.Position) * 16
-			else lHandTarget = headWorldPos + lookDir * 4.5 + rightDir * -0.8; lSnap = true end
+				leftGrabObj.AssemblyLinearVelocity = ((headWorldPos + lookDir * leftGrabDist + rightDir * -1.4) - leftGrabObj.Position) * 16
+			elseif leftWallPin then
+				lHandTarget = leftWallPin; lSnap = true
+				if (headWorldPos - leftWallPin).Magnitude > 10.5 then leftWallPin = nil end
+			else lHandTarget = headWorldPos + lookDir * 6.5 + rightDir * -1.3; lSnap = true end
 		end
 
-		local rHandTarget, rSnap = (torsoCF * CFrame.new(1.55, -1.15, swing * 0.9 - jumpPose)).Position, false
-		if rightGrabHeld then
-			if not rightGrabObj then rightGrabObj, rightGrabDist = tryGrabTarget(headWorldPos, lookDir, excludeList) end
+		local rHandTarget, rSnap = (torsoCF * CFrame.new(2.1, -4.5, swing * 1.2)).Position, false
+		if rightGrabOn then
+			if not rightGrabObj and not rightWallPin then rightGrabObj, rightWallPin, rightGrabDist = tryGrabOrWall(headWorldPos, lookDir, excludeList) end
 			if rightGrabObj and rightGrabObj.Parent and not rightGrabObj.Anchored then
 				rHandTarget = rightGrabObj.Position; rSnap = true
-				local holdPos = headWorldPos + lookDir * rightGrabDist + rightDir * 0.8
-				rightGrabObj.AssemblyLinearVelocity = (holdPos - rightGrabObj.Position) * 16
-			else rHandTarget = headWorldPos + lookDir * 4.5 + rightDir * 0.8; rSnap = true end
+				rightGrabObj.AssemblyLinearVelocity = ((headWorldPos + lookDir * rightGrabDist + rightDir * 1.4) - rightGrabObj.Position) * 16
+			elseif rightWallPin then
+				rHandTarget = rightWallPin; rSnap = true
+				if (headWorldPos - rightWallPin).Magnitude > 10.5 then rightWallPin = nil end
+			else rHandTarget = headWorldPos + lookDir * 6.5 + rightDir * 1.3; rSnap = true end
 		end
-
-		local cLA1, cLA2, cLA3 = solve3SegChain(lArm1, lArm2, lArm3, lShoulder, lHandTarget, -rightDir - Vector3.yAxis * 0.4, dt, lSnap)
-		local cRA1, cRA2, cRA3 = solve3SegChain(rArm1, rArm2, rArm3, rShoulder, rHandTarget, rightDir - Vector3.yAxis * 0.4, dt, rSnap)
-		local cLL1, cLL2, cLL3 = solve3SegChain(lLeg1, lLeg2, lLeg3, (torsoCF * CFrame.new(-0.55, -0.95, 0)).Position, (torsoCF * CFrame.new(-0.55, -2.85 + math.max(0, swing)*0.4, swing * 1.1)).Position, torsoCF.LookVector * 0.4, dt, false)
-		local cRL1, cRL2, cRL3 = solve3SegChain(rLeg1, rLeg2, rLeg3, (torsoCF * CFrame.new(0.55, -0.95, 0)).Position, (torsoCF * CFrame.new(0.55, -2.85 + math.max(0, -swing)*0.4, -swing * 1.1)).Position, torsoCF.LookVector * 0.4, dt, false)
+		local cLA1, cLA2, cLA3 = solve3SegChain(lArm1, lArm2, lArm3, lShoulder, lHandTarget, -rightDir - Vector3.yAxis * 0.5, dt, lSnap)
+		local cRA1, cRA2, cRA3 = solve3SegChain(rArm1, rArm2, rArm3, rShoulder, rHandTarget, rightDir - Vector3.yAxis * 0.5, dt, rSnap)
+		local cLL1, cLL2, cLL3 = solve3SegChain(lLeg1, lLeg2, lLeg3, (torsoCF * CFrame.new(-0.85, -1.65, 0)).Position, (torsoCF * CFrame.new(-0.85, -9.2 + math.max(0, swing) * 0.65, swing * 1.5)).Position, torsoCF.LookVector * 0.65, dt, false)
+		local cRL1, cRL2, cRL3 = solve3SegChain(rLeg1, rLeg2, rLeg3, (torsoCF * CFrame.new(0.85, -1.65, 0)).Position, (torsoCF * CFrame.new(0.85, -9.2 + math.max(0, -swing) * 0.65, -swing * 1.5)).Position, torsoCF.LookVector * 0.65, dt, false)
 
 		if not syncing and (os.clock() - lastSync >= 0.06) then
 			lastSync = os.clock(); syncing = true
 			local batch = {}
-			local list = { {limbHead, headCF}, {limbTorso, torsoCF}, {lArm1, cLA1}, {lArm2, cLA2}, {lArm3, cLA3}, {rArm1, cRA1}, {rArm2, cRA2}, {rArm3, cRA3}, {lLeg1, cLL1}, {lLeg2, cLL2}, {lLeg3, cLL3}, {rLeg1, cRL1}, {rLeg2, cRL2}, {rLeg3, cRL3} }
+			local list = {
+				{limbHead, headCF}, {torsoCore, torsoCF}, {torsoTop, cfTorsoTop}, {torsoLOrb, cfTorsoL}, {torsoROrb, cfTorsoR},
+				{lArm1, cLA1}, {lArm2, cLA2}, {lArm3, cLA3}, {rArm1, cRA1}, {rArm2, cRA2}, {rArm3, cRA3},
+				{lLeg1, cLL1}, {lLeg2, cLL2}, {lLeg3, cLL3}, {rLeg1, cRL1}, {rLeg2, cRL2}, {rLeg3, cRL3}
+			}
 			for _, pr in ipairs(list) do if pr[1] and pr[1].part and pr[2] then table.insert(batch, { Part = pr[1].part, CFrame = pr[2], Size = pr[1].part.Size }) end end
 			task.spawn(function() pcall(function() endpoint:InvokeServer("SyncResize", batch) end); syncing = false end)
 		end
