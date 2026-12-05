@@ -1,0 +1,634 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local camera = workspace.CurrentCamera
+
+local oldGui = playerGui:FindFirstChild("TheFutureRigGui")
+if oldGui then oldGui:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "TheFutureRigGui"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = playerGui
+
+local function makeBtn(parent, txt, size, pos, col, ts)
+	local b = Instance.new("TextButton")
+	b.Size, b.Position, b.BackgroundColor3 = size, pos, col
+	b.Text, b.TextColor3, b.Font, b.TextSize, b.Parent = txt, Color3.new(1, 1, 1), Enum.Font.SourceSansBold, ts or 14, parent
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+	return b
+end
+
+local targetKeywords = { "building tools", "f3x", "fork3x", "forkf3x", "fork", "btools" }
+local function findF3XEndpoint()
+	for _, kw in ipairs(targetKeywords) do
+		for _, cont in ipairs({ player:FindFirstChild("Backpack"), player.Character }) do
+			if cont then
+				for _, item in ipairs(cont:GetChildren()) do
+					if (item:IsA("Tool") or item:IsA("HopperBin")) and string.find(string.lower(item.Name), kw, 1, true) then
+						local api = item:FindFirstChild("SyncAPI", true)
+						if api and api:FindFirstChild("ServerEndpoint") then
+							return api.ServerEndpoint
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- Top Controls
+local topBar = Instance.new("Frame")
+topBar.Size, topBar.Position, topBar.BackgroundTransparency, topBar.Parent = UDim2.new(0, 410, 0, 40), UDim2.new(0.5, -205, 0, 48), 1, screenGui
+
+local btnToggleRig = makeBtn(topBar, "Start 'The Future'", UDim2.new(0, 174, 0, 38), UDim2.new(0, 0, 0, 0), Color3.fromRGB(45, 155, 85), 14)
+local btnPovToggle = makeBtn(topBar, "POV: 1st (V)", UDim2.new(0, 108, 0, 38), UDim2.new(0, 182, 0, 0), Color3.fromRGB(75, 95, 165), 13)
+local btnRagdoll   = makeBtn(topBar, "Ragdoll (R)", UDim2.new(0, 110, 0, 38), UDim2.new(0, 298, 0, 0), Color3.fromRGB(165, 95, 55), 13)
+
+-- Mobile Right-Side Controls
+local mobPad = Instance.new("Frame")
+mobPad.Size, mobPad.Position, mobPad.BackgroundTransparency, mobPad.Visible, mobPad.Parent = UDim2.new(0, 168, 0, 300), UDim2.new(1, -184, 1, -315), 1, false, screenGui
+
+local btnLeftGrab  = makeBtn(mobPad, "L-Grab\n(Hold)", UDim2.new(0, 78, 0, 60), UDim2.new(0, 0, 0, 0), Color3.fromRGB(55, 120, 210), 14)
+local btnRightGrab = makeBtn(mobPad, "R-Grab\n(Hold)", UDim2.new(0, 78, 0, 60), UDim2.new(0, 86, 0, 0), Color3.fromRGB(55, 120, 210), 14)
+local btnThrow     = makeBtn(mobPad, "Throw / Fling", UDim2.new(0, 164, 0, 44), UDim2.new(0, 0, 0, 66), Color3.fromRGB(205, 65, 65), 14)
+local btnSprint    = makeBtn(mobPad, "Sprint: OFF", UDim2.new(0, 78, 0, 44), UDim2.new(0, 0, 0, 116), Color3.fromRGB(70, 80, 95), 13)
+local btnCrouch    = makeBtn(mobPad, "Crouch: OFF", UDim2.new(0, 78, 0, 44), UDim2.new(0, 86, 0, 116), Color3.fromRGB(70, 80, 95), 13)
+local btnClap      = makeBtn(mobPad, "Clap Emote (F)", UDim2.new(0, 164, 0, 40), UDim2.new(0, 0, 0, 166), Color3.fromRGB(130, 95, 185), 13)
+local btnRigJump   = makeBtn(mobPad, "JUMP / VAULT", UDim2.new(0, 164, 0, 72), UDim2.new(0, 0, 0, 212), Color3.fromRGB(50, 175, 95), 17)
+
+local crosshair = Instance.new("Frame")
+crosshair.Size, crosshair.Position = UDim2.new(0, 6, 0, 6), UDim2.new(0.5, -3, 0.5, -3)
+crosshair.BackgroundColor3, crosshair.Visible, crosshair.Parent = Color3.new(1, 1, 1), false, screenGui
+Instance.new("UICorner", crosshair).CornerRadius = UDim.new(1, 0)
+
+-- State Variables (matching Jeb / Jeb1)
+local rigActive, thirdPerson, isRagdoll = false, false, false
+local isSprinting, isCrouching = false, false
+local emoting, emoteEnd = false, 0
+local leftGrabHeld, rightGrabHeld = false, false
+local leftGrabObj, rightGrabObj = nil, nil
+local leftGrabHum, rightGrabHum = nil, nil
+local leftGrabLocalOffset, rightGrabLocalOffset = CFrame.new(), CFrame.new()
+local leftGrabDist, rightGrabDist = 8, 8
+local REACH = 12
+local camYaw, camPitch = 0, 0
+local camOfs, camTrs = 0, 1
+local lookingTouch = nil
+local jumpCooldown = 0
+
+local function lerp(a, b, t)
+	return a + (b - a) * t
+end
+
+local function releaseGrab(side)
+	if side == "L" then
+		if leftGrabHum and leftGrabHum.Parent then leftGrabHum.PlatformStand = false end
+		leftGrabObj, leftGrabHum = nil, nil
+	else
+		if rightGrabHum and rightGrabHum.Parent then rightGrabHum.PlatformStand = false end
+		rightGrabObj, rightGrabHum = nil, nil
+	end
+end
+
+local function updateMoveButtons()
+	btnSprint.Text = isSprinting and "Sprint: ON" or "Sprint: OFF"
+	btnSprint.BackgroundColor3 = isSprinting and Color3.fromRGB(220, 145, 35) or Color3.fromRGB(70, 80, 95)
+	btnCrouch.Text = isCrouching and "Crouch: ON" or "Crouch: OFF"
+	btnCrouch.BackgroundColor3 = isCrouching and Color3.fromRGB(65, 155, 195) or Color3.fromRGB(70, 80, 95)
+	btnRagdoll.Text = isRagdoll and "Ragdoll: ON" or "Ragdoll (R)"
+	btnRagdoll.BackgroundColor3 = isRagdoll and Color3.fromRGB(215, 70, 70) or Color3.fromRGB(165, 95, 55)
+	btnPovToggle.Text = thirdPerson and "POV: 3rd (V)" or "POV: 1st (V)"
+	btnPovToggle.BackgroundColor3 = thirdPerson and Color3.fromRGB(145, 85, 175) or Color3.fromRGB(75, 95, 165)
+end
+
+local function toggleSprint(force)
+	isSprinting = (force ~= nil) and force or (not isSprinting)
+	if isSprinting then isCrouching = false end
+	updateMoveButtons()
+end
+
+local function toggleCrouch(force)
+	local nextState = (force ~= nil) and force or (not isCrouching)
+	if nextState and isSprinting then
+		isSprinting = false
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root then
+			local flatLook = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+			if flatLook.Magnitude > 0.01 then
+				root.AssemblyLinearVelocity = flatLook.Unit * 65 + Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
+			end
+		end
+	end
+	isCrouching = nextState
+	updateMoveButtons()
+end
+
+local function triggerClapEmote()
+	if not emoting then
+		emoting = true
+		emoteEnd = tick() + 1.5
+	end
+end
+
+local function isGrabbingAnchored()
+	if leftGrabObj and leftGrabObj.Parent and leftGrabObj.Anchored then return true end
+	if rightGrabObj and rightGrabObj.Parent and rightGrabObj.Anchored then return true end
+	return false
+end
+
+local function triggerJumpOrVault()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or not root or isRagdoll then return end
+
+	if isCrouching then
+		isCrouching = false
+		updateMoveButtons()
+	end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	local wallHit = workspace:Raycast(root.Position, root.CFrame.LookVector * 4, params)
+
+	if hum.FloorMaterial ~= Enum.Material.Air and not isGrabbingAnchored() then
+		local jumpVel = isSprinting and 72 or 58
+		root.AssemblyLinearVelocity = Vector3.new(root.AssemblyLinearVelocity.X, jumpVel, root.AssemblyLinearVelocity.Z)
+		jumpCooldown = 0.25
+	elseif wallHit then
+		root.AssemblyLinearVelocity = (wallHit.Normal * 38) + Vector3.new(0, 56, 0)
+		jumpCooldown = 0.25
+	end
+end
+
+btnPovToggle.MouseButton1Click:Connect(function() thirdPerson = not thirdPerson; updateMoveButtons() end)
+btnRagdoll.MouseButton1Click:Connect(function() isRagdoll = not isRagdoll; updateMoveButtons() end)
+btnSprint.MouseButton1Click:Connect(function() toggleSprint() end)
+btnCrouch.MouseButton1Click:Connect(function() toggleCrouch() end)
+btnClap.MouseButton1Click:Connect(triggerClapEmote)
+btnRigJump.MouseButton1Down:Connect(triggerJumpOrVault)
+
+UserInputService.InputBegan:Connect(function(inp, gp)
+	if inp.KeyCode == Enum.KeyCode.Space then triggerJumpOrVault() end
+	if gp then return end
+	if inp.KeyCode == Enum.KeyCode.Q then leftGrabHeld = true
+	elseif inp.KeyCode == Enum.KeyCode.E then rightGrabHeld = true
+	elseif inp.KeyCode == Enum.KeyCode.V then thirdPerson = not thirdPerson; updateMoveButtons()
+	elseif inp.KeyCode == Enum.KeyCode.R then isRagdoll = not isRagdoll; updateMoveButtons()
+	elseif inp.KeyCode == Enum.KeyCode.F then triggerClapEmote()
+	elseif inp.KeyCode == Enum.KeyCode.LeftShift then toggleSprint(true)
+	elseif inp.KeyCode == Enum.KeyCode.C or inp.KeyCode == Enum.KeyCode.LeftControl then toggleCrouch()
+	elseif inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton2 then
+		if inp.UserInputType == Enum.UserInputType.MouseButton2 or inp.Position.X > (camera.ViewportSize.X * 0.32) then
+			lookingTouch = inp
+		end
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(inp)
+	if not rigActive then return end
+	if inp == lookingTouch or inp.UserInputType == Enum.UserInputType.MouseMovement then
+		camYaw = (camYaw - inp.Delta.X / 260) % (math.pi * 2)
+		camPitch = (camPitch - inp.Delta.Y / 260) % (math.pi * 2)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(inp)
+	if inp.KeyCode == Enum.KeyCode.Q then leftGrabHeld = false; releaseGrab("L")
+	elseif inp.KeyCode == Enum.KeyCode.E then rightGrabHeld = false; releaseGrab("R")
+	elseif inp.KeyCode == Enum.KeyCode.LeftShift then toggleSprint(false)
+	elseif inp == lookingTouch then lookingTouch = nil end
+end)
+
+btnLeftGrab.InputBegan:Connect(function() leftGrabHeld = true; btnLeftGrab.BackgroundColor3 = Color3.fromRGB(235, 165, 45) end)
+btnLeftGrab.InputEnded:Connect(function() leftGrabHeld = false; releaseGrab("L"); btnLeftGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end)
+btnRightGrab.InputBegan:Connect(function() rightGrabHeld = true; btnRightGrab.BackgroundColor3 = Color3.fromRGB(235, 165, 45) end)
+btnRightGrab.InputEnded:Connect(function() rightGrabHeld = false; releaseGrab("R"); btnRightGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end)
+local colSkin  = Color3.new(0.956863, 0.803922, 0.184314)
+local colShirt = Color3.new(0.294118, 0.592157, 0.294118)
+local colPants = Color3.new(0.0509804, 0.411765, 0.67451)
+local colShoe  = Color3.new(0.101961, 0.164706, 0.203922)
+local colHat   = Color3.new(0.639216, 0.635294, 0.647059)
+
+local RIG_DEFS = {
+	{ Name = "TorsoUpper",   Shape = "Normal",   Size = Vector3.new(2, 2.0, 1),     Color = colShirt, FirstHide = true },
+	{ Name = "ShoulderFill", Shape = "Normal",   Size = Vector3.new(1, 0.50, 1),    Color = colShirt, FirstHide = true },
+	{ Name = "ShoulderL",    Shape = "Cylinder", Size = Vector3.new(1, 1, 1),       Color = colShirt, FirstHide = true },
+	{ Name = "ShoulderR",    Shape = "Cylinder", Size = Vector3.new(1, 1, 1),       Color = colShirt, FirstHide = true },
+	{ Name = "HipBlock",     Shape = "Normal",   Size = Vector3.new(2, 0.5, 1),     Color = colPants, FirstHide = true },
+	{ Name = "Hips",         Shape = "Normal",   Size = Vector3.new(2, 1, 1),       Color = colPants, FirstHide = true },
+	{ Name = "HipCyl",       Shape = "Cylinder", Size = Vector3.new(2, 1, 1),       Color = colPants, FirstHide = true },
+	{ Name = "Neck",         Shape = "Cylinder", Size = Vector3.new(0.2, 0.8, 0.8), Color = colSkin,  FirstHide = true },
+	{ Name = "Head",         Shape = "Ball",     Size = Vector3.new(2, 2, 2),       Color = colSkin,  FirstHide = true, Decal = { Texture = "rbxassetid://83017053", Face = Enum.NormalId.Front } },
+	{ Name = "Handle",       Shape = "Normal",   Size = Vector3.new(1, 0.4, 1),     Color = colHat,   FirstHide = true, Mesh = { MeshId = "http://roblox.com", TextureId = "http://roblox.com", Scale = Vector3.new(1.6, 1.6, 1.6) } },
+	{ Name = "Left Arm",     Shape = "Cylinder", Size = Vector3.new(2, 0.8, 0.8),   Color = colShirt },
+	{ Name = "Left Elbow",   Shape = "Ball",     Size = Vector3.new(0.8, 0.8, 0.8), Color = colSkin },
+	{ Name = "Left Forearm", Shape = "Cylinder", Size = Vector3.new(2, 0.8, 0.8),   Color = colSkin },
+	{ Name = "Left Hand",    Shape = "Normal",   Size = Vector3.new(1, 0.6, 1),     Color = colSkin,  Mesh = { MeshId = "rbxassetid://73031656", TextureId = "", Scale = Vector3.new(3, 3, 3) } },
+	{ Name = "Right Arm",    Shape = "Cylinder", Size = Vector3.new(2, 0.8, 0.8),   Color = colShirt },
+	{ Name = "Right Elbow",  Shape = "Ball",     Size = Vector3.new(0.8, 0.8, 0.8), Color = colSkin },
+	{ Name = "Right Forearm",Shape = "Cylinder", Size = Vector3.new(2, 0.8, 0.8),   Color = colSkin },
+	{ Name = "Right Hand",   Shape = "Normal",   Size = Vector3.new(1, 0.6, 1),     Color = colSkin,  Mesh = { MeshId = "rbxassetid://73031750", TextureId = "", Scale = Vector3.new(3, 3, 3) } },
+	{ Name = "Left Leg",     Shape = "Cylinder", Size = Vector3.new(3, 1, 1),       Color = colPants },
+	{ Name = "Left Knee",    Shape = "Ball",     Size = Vector3.new(1, 1, 1),       Color = colPants },
+	{ Name = "Left Foreleg", Shape = "Cylinder", Size = Vector3.new(3, 1, 1),       Color = colPants },
+	{ Name = "Left Foot",    Shape = "Normal",   Size = Vector3.new(1, 1, 2),       Color = colShoe,  Mesh = { MeshId = "http://roblox.com", TextureId = "", Scale = Vector3.new(1, 1, 1) } },
+	{ Name = "Right Leg",    Shape = "Cylinder", Size = Vector3.new(3, 1, 1),       Color = colPants },
+	{ Name = "Right Knee",   Shape = "Ball",     Size = Vector3.new(1, 1, 1),       Color = colPants },
+	{ Name = "Right Foreleg",Shape = "Cylinder", Size = Vector3.new(3, 1, 1),       Color = colPants },
+	{ Name = "Right Foot",   Shape = "Normal",   Size = Vector3.new(1, 1, 2),       Color = colShoe,  Mesh = { MeshId = "http://roblox.com", TextureId = "", Scale = Vector3.new(1, 1, 1) } },
+}
+
+local f3xMap = {}
+local rigConn = nil
+
+local function destroyF3XRig(endpoint)
+	if rigConn then rigConn:Disconnect(); rigConn = nil end
+	releaseGrab("L")
+	releaseGrab("R")
+	local list = {}
+	for _, entry in pairs(f3xMap) do
+		if entry.part then table.insert(list, entry.part) end
+	end
+	if #list > 0 and endpoint then
+		pcall(function() endpoint:InvokeServer("Remove", list) end)
+	end
+	f3xMap = {}
+	camera.CameraType = Enum.CameraType.Custom
+	crosshair.Visible = false
+	mobPad.Visible = false
+	local char = player.Character
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = 16 end
+		for _, p in ipairs(char:GetDescendants()) do
+			if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.LocalTransparencyModifier = 0
+			elseif p:IsA("Decal") then p.Transparency = 0 end
+		end
+	end
+end
+
+local function tryGrabTarget(origin, dir, excludeParts)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = excludeParts
+	local res = workspace:Raycast(origin, dir * REACH, params)
+	if res and res.Instance and res.Instance:IsA("BasePart") then
+		local hitPart = res.Instance
+		local dist = math.clamp(res.Distance, 2.5, REACH)
+		local model = hitPart:FindFirstAncestorOfClass("Model")
+		local targetHum = model and model:FindFirstChildOfClass("Humanoid")
+		local targetRoot = model and model:FindFirstChild("HumanoidRootPart")
+		if targetHum and targetRoot and model ~= player.Character then
+			targetHum.PlatformStand = true
+			return targetRoot, res.Position, res.Normal, dist, targetHum
+		end
+		return hitPart, res.Position, res.Normal, dist, nil
+	end
+	return nil, origin + dir * 6, Vector3.yAxis, 6, nil
+end
+
+local function flingGrabbed(obj, hum, dir)
+	if hum and hum.Parent then hum.PlatformStand = false end
+	if not obj or not obj.Parent then return end
+	if not obj.Anchored then
+		pcall(function()
+			obj.AssemblyLinearVelocity = dir * 155 + Vector3.new(0, 42, 0)
+			obj.AssemblyAngularVelocity = Vector3.new(math.random(-24, 24), math.random(-24, 24), math.random(-24, 24))
+		end)
+	end
+end
+
+btnThrow.MouseButton1Click:Connect(function()
+	local look = camera.CFrame.LookVector
+	if leftGrabObj then flingGrabbed(leftGrabObj, leftGrabHum, look); leftGrabObj, leftGrabHum, leftGrabHeld = nil, nil, false; btnLeftGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end
+	if rightGrabObj then flingGrabbed(rightGrabObj, rightGrabHum, look); rightGrabObj, rightGrabHum, rightGrabHeld = nil, nil, false; btnRightGrab.BackgroundColor3 = Color3.fromRGB(55, 120, 210) end
+end)
+
+local function solveTwoBone(rootPos, endPos, len1, len2, bendDir)
+	local toEnd = endPos - rootPos
+	local dist = math.clamp(toEnd.Magnitude, 0.25, (len1 + len2) - 0.05)
+	local dir = (toEnd.Magnitude > 0.001) and toEnd.Unit or Vector3.new(0, -1, 0)
+
+	local cosA = math.clamp((len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist), -1, 1)
+	local angleA = math.acos(cosA)
+
+	local ortho = bendDir - dir * bendDir:Dot(dir)
+	if ortho.Magnitude < 0.001 then
+		ortho = dir:Cross(Vector3.xAxis)
+		if ortho.Magnitude < 0.001 then ortho = dir:Cross(Vector3.zAxis) end
+	end
+	ortho = ortho.Unit
+
+	local midPos = rootPos + (dir * math.cos(angleA) + ortho * math.sin(angleA)) * len1
+	local upperCF = CFrame.lookAt((rootPos + midPos) * 0.5, midPos) * CFrame.Angles(math.pi / 2, 0, math.pi / 2)
+	local lowerCF = CFrame.lookAt((midPos + endPos) * 0.5, endPos) * CFrame.Angles(math.pi / 2, 0, math.pi / 2)
+	return upperCF, midPos, lowerCF
+end
+local function startTheFutureRig(endpoint)
+	destroyF3XRig(endpoint)
+	local char = player.Character or player.CharacterAdded:Wait()
+	local root = char:WaitForChild("HumanoidRootPart")
+	local hum = char:WaitForChild("Humanoid")
+
+	for _, p in ipairs(char:GetDescendants()) do
+		if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.LocalTransparencyModifier = 1
+		elseif p:IsA("Decal") then p.Transparency = 1 end
+	end
+
+	hum:GetPropertyChangedSignal("Jump"):Connect(function()
+		if rigActive and hum.Jump then triggerJumpOrVault() end
+	end)
+
+	local excludeList = { char }
+	for _, def in ipairs(RIG_DEFS) do
+		local ok, part = pcall(function() return endpoint:InvokeServer("CreatePart", def.Shape, root.CFrame, workspace) end)
+		if ok and part then
+			table.insert(excludeList, part)
+			f3xMap[def.Name] = { part = part, def = def, cf = root.CFrame }
+			task.spawn(function()
+				pcall(function()
+					endpoint:InvokeServer("SyncAnchor", { { Part = part, Anchored = true } })
+					endpoint:InvokeServer("SyncCollision", { { Part = part, CanCollide = false } })
+					endpoint:InvokeServer("SyncMaterial", { { Part = part, Material = Enum.Material.SmoothPlastic } })
+					endpoint:InvokeServer("SyncColor", { { Part = part, Color = def.Color, UnionColoring = true } })
+					endpoint:InvokeServer("SyncResize", { { Part = part, CFrame = root.CFrame, Size = def.Size } })
+					if def.Mesh then
+						endpoint:InvokeServer("CreateMeshes", { { Part = part } })
+						endpoint:InvokeServer("SyncMesh", { {
+							Part = part, MeshType = Enum.MeshType.FileMesh,
+							MeshId = def.Mesh.MeshId, TextureId = def.Mesh.TextureId, Scale = def.Mesh.Scale
+						} })
+					end
+					if def.Decal then
+						endpoint:InvokeServer("CreateTextures", { { Part = part, Face = def.Decal.Face, TextureType = "Decal" } })
+						endpoint:InvokeServer("SyncTexture", { { Part = part, Face = def.Decal.Face, TextureType = "Decal", Texture = def.Decal.Texture } })
+					end
+				end)
+			end)
+		end
+	end
+
+	camera.CameraType = Enum.CameraType.Scriptable
+	camera.FieldOfView = 90
+	crosshair.Visible, mobPad.Visible = true, true
+	local _, initYaw, _ = root.CFrame:ToEulerAnglesYXZ()
+	camYaw, camPitch = initYaw, 0
+
+	local stepTimer = 0
+	local stepRightToggle = true
+	local leftFootGoal = root.Position + Vector3.new(-0.52, -3.0, 0)
+	local rightFootGoal = root.Position + Vector3.new(0.52, -3.0, 0)
+	local leftFootPos, rightFootPos = leftFootGoal, rightFootGoal
+	local lastSync, syncing = 0, false
+
+	rigConn = RunService.RenderStepped:Connect(function(dt)
+		if not root or not root.Parent then return end
+		if jumpCooldown > 0 then jumpCooldown -= dt end
+		if emoting and tick() >= emoteEnd then emoting = false end
+
+		local targetWalk = 20
+		local targetHeight = 5.35
+		if isSprinting then
+			targetWalk = 55
+			targetHeight = 6.35
+		elseif isCrouching then
+			targetWalk = 14
+			targetHeight = 2.75
+		end
+		hum.WalkSpeed = isRagdoll and 0 or targetWalk
+
+		local camRot = CFrame.Angles(0, camYaw, 0) * CFrame.Angles(camPitch, 0, 0)
+		local headWorldPos = root.Position + Vector3.new(0, targetHeight - 3.0, 0)
+
+		if isRagdoll or thirdPerson then
+			camOfs = lerp(camOfs, 14, 0.1)
+			camTrs = lerp(camTrs, 0, 0.2)
+		else
+			camOfs = lerp(camOfs, 0, 0.1)
+			if camOfs < 1.2 then camTrs = 1 end
+		end
+		camera.CFrame = CFrame.new(headWorldPos) * camRot * CFrame.new(0, 0, camOfs)
+		camera.Focus = camera.CFrame * CFrame.new(0, 0, -20)
+
+		for _, entry in pairs(f3xMap) do
+			if entry.part and entry.def.FirstHide then
+				entry.part.LocalTransparencyModifier = camTrs
+			end
+		end
+
+		local flatYaw = CFrame.Angles(0, camYaw, 0)
+		if not isRagdoll then
+			root.CFrame = CFrame.new(root.Position) * flatYaw
+		end
+
+		-- Parkour Wall-Climbing when grabbing an anchored part
+		local climbing = false
+		if not isRagdoll and isGrabbingAnchored() then
+			climbing = true
+			local climbSpeed = isSprinting and 42 or 28
+			root.AssemblyLinearVelocity = Vector3.new(flatYaw.LookVector.X * 14, climbSpeed, flatYaw.LookVector.Z * 14)
+		end
+
+		local torsoCF = CFrame.new(root.Position + Vector3.new(0, targetHeight - 5.35, 0)) * flatYaw
+		if isCrouching then torsoCF = torsoCF * CFrame.Angles(math.rad(-22), 0, 0) end
+		if isRagdoll then torsoCF = CFrame.new(root.Position + Vector3.new(0, -1.8, 0)) * flatYaw * CFrame.Angles(math.rad(82), 0, math.rad(15)) end
+
+		local hipsCF = torsoCF * CFrame.new(0, -1.75, 0)
+		local headCF = torsoCF * CFrame.new(0, 2.35, 0) * CFrame.Angles(camPitch * 0.55, 0, 0)
+		local headFrame = CFrame.new(headCF.Position) * camRot
+
+		local targets = {}
+		targets["TorsoUpper"]   = torsoCF * CFrame.new(0, -0.25, 0)
+		targets["ShoulderFill"] = torsoCF * CFrame.new(0, 1.00, 0)
+		targets["ShoulderL"]    = torsoCF * CFrame.new(-0.5, 0.75, 0) * CFrame.Angles(0, math.pi / 2, 0)
+		targets["ShoulderR"]    = torsoCF * CFrame.new(0.5, 0.75, 0) * CFrame.Angles(0, math.pi / 2, 0)
+		targets["HipBlock"]     = torsoCF * CFrame.new(0, -1.5, 0)
+		targets["Hips"]         = hipsCF
+		targets["HipCyl"]       = hipsCF
+		targets["Neck"]         = torsoCF * CFrame.new(0, 1.35, 0) * CFrame.Angles(0, 0, math.pi / 2)
+		targets["Head"]         = headCF
+		targets["Handle"]       = headCF * CFrame.new(0, 0.80, -0.30)
+
+		-- Jeb1 Procedural Foot Stepping (0.125s cycle + ground raycast)
+		local flatVel = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z)
+		local speed = flatVel.Magnitude
+		stepTimer += dt
+		if not isRagdoll and stepTimer >= 0.125 then
+			stepTimer = 0
+			local rayParams = RaycastParams.new()
+			rayParams.FilterType = Enum.RaycastFilterType.Exclude
+			rayParams.FilterDescendantsInstances = excludeList
+
+			if speed >= 5 and not climbing then
+				stepRightToggle = not stepRightToggle
+				if stepRightToggle then
+					local hipPos = hipsCF:PointToWorldSpace(Vector3.new(0.65, 0, 0))
+					local footTarget = hipPos + Vector3.new(0, -6.2, 0) + flatVel * 0.25
+					local res = workspace:Raycast(hipPos, footTarget - hipPos, rayParams)
+					rightFootGoal = res and (res.Position + Vector3.new(0, 0.5, 0)) or footTarget
+				else
+					local hipPos = hipsCF:PointToWorldSpace(Vector3.new(-0.65, 0, 0))
+					local footTarget = hipPos + Vector3.new(0, -6.2, 0) + flatVel * 0.25
+					local res = workspace:Raycast(hipPos, footTarget - hipPos, rayParams)
+					leftFootGoal = res and (res.Position + Vector3.new(0, 0.5, 0)) or footTarget
+				end
+			else
+				local rOrigin = hipsCF:PointToWorldSpace(Vector3.new(0.52, 0, 0))
+				local rRes = workspace:Raycast(rOrigin, Vector3.new(0, -6.2, 0), rayParams)
+				rightFootGoal = rRes and (rRes.Position + Vector3.new(0, 0.5, 0)) or (rOrigin + Vector3.new(0, -6.0, 0))
+
+				local lOrigin = hipsCF:PointToWorldSpace(Vector3.new(-0.52, 0, 0))
+				local lRes = workspace:Raycast(lOrigin, Vector3.new(0, -6.2, 0), rayParams)
+				leftFootGoal = lRes and (lRes.Position + Vector3.new(0, 0.5, 0)) or (lOrigin + Vector3.new(0, -6.0, 0))
+			end
+		elseif isRagdoll then
+			leftFootGoal = hipsCF:PointToWorldSpace(Vector3.new(-0.8, -5.5, 1.5))
+			rightFootGoal = hipsCF:PointToWorldSpace(Vector3.new(0.8, -5.5, 1.2))
+		end
+
+		leftFootPos = leftFootPos:Lerp(leftFootGoal, math.clamp(dt * 18, 0, 1))
+		rightFootPos = rightFootPos:Lerp(rightFootGoal, math.clamp(dt * 18, 0, 1))
+
+		local lHipSocket = hipsCF:PointToWorldSpace(Vector3.new(-0.52, 0, 0))
+		local rHipSocket = hipsCF:PointToWorldSpace(Vector3.new(0.52, 0, 0))
+		local kneeBend = torsoCF.LookVector
+		local lThighCF, lKneePos, lShinCF = solveTwoBone(lHipSocket, leftFootPos, 3.0, 3.0, kneeBend)
+		local rThighCF, rKneePos, rShinCF = solveTwoBone(rHipSocket, rightFootPos, 3.0, 3.0, kneeBend)
+
+		targets["Left Leg"]     = lThighCF
+		targets["Left Knee"]    = CFrame.new(lKneePos)
+		targets["Left Foreleg"] = lShinCF
+		targets["Left Foot"]    = CFrame.new(leftFootPos) * flatYaw * CFrame.new(0, -0.25, -0.35) * CFrame.Angles(0, 0, math.pi)
+
+		targets["Right Leg"]     = rThighCF
+		targets["Right Knee"]    = CFrame.new(rKneePos)
+		targets["Right Foreleg"] = rShinCF
+		targets["Right Foot"]    = CFrame.new(rightFootPos) * flatYaw * CFrame.new(0, -0.25, -0.35)
+
+		-- Jeb1 Hand Targets & Grabbing / Flinging
+		local lookDir = camRot.LookVector
+		local lHandCF, rHandCF
+
+		if emoting then
+			lHandCF = CFrame.new(camera.CFrame:PointToWorldSpace(Vector3.new(-2 - math.sin(tick() * 50) * 2, -1, -3))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+			rHandCF = CFrame.new(camera.CFrame:PointToWorldSpace(Vector3.new(2 + math.sin(tick() * 50) * 2, -1, -3))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+		else
+			if leftGrabHeld then
+				if not leftGrabObj or not leftGrabObj.Parent then
+					local hit, pos, norm, dist, pHum = tryGrabTarget(headCF.Position, lookDir, excludeList)
+					leftGrabObj, leftGrabDist, leftGrabHum = hit, dist, pHum
+					if hit then
+						local gripCF = hit.Anchored
+							and (CFrame.new(pos, pos + norm) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(math.pi / 2, 0, 0) * CFrame.new(0, 0.3, 0))
+							or (CFrame.new(pos, pos + lookDir) * CFrame.Angles(math.pi / 2, 0, 0) * CFrame.new(0, 0.3, 0))
+						leftGrabLocalOffset = hit.CFrame:ToObjectSpace(gripCF)
+					end
+				end
+				if leftGrabObj and leftGrabObj.Parent then
+					if not leftGrabObj.Anchored then
+						local holdPos = headCF.Position + lookDir * leftGrabDist + camRot.RightVector * -1.1
+						leftGrabObj.AssemblyLinearVelocity = (holdPos - leftGrabObj.Position) * 40
+						leftGrabObj.AssemblyAngularVelocity *= 0.65
+					end
+					lHandCF = leftGrabObj.CFrame * leftGrabLocalOffset
+				else
+					lHandCF = CFrame.new(headCF.Position + lookDir * 5.2 + camRot.RightVector * -1.1) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+				end
+			else
+				lHandCF = CFrame.new(headFrame:PointToWorldSpace(Vector3.new(-2, -2, -3.5))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+			end
+
+			if rightGrabHeld then
+				if not rightGrabObj or not rightGrabObj.Parent then
+					local hit, pos, norm, dist, pHum = tryGrabTarget(headCF.Position, lookDir, excludeList)
+					rightGrabObj, rightGrabDist, rightGrabHum = hit, dist, pHum
+					if hit then
+						local gripCF = hit.Anchored
+							and (CFrame.new(pos, pos + norm) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(math.pi / 2, 0, 0) * CFrame.new(0, 0.3, 0))
+							or (CFrame.new(pos, pos + lookDir) * CFrame.Angles(math.pi / 2, 0, 0) * CFrame.new(0, 0.3, 0))
+						rightGrabLocalOffset = hit.CFrame:ToObjectSpace(gripCF)
+					end
+				end
+				if rightGrabObj and rightGrabObj.Parent then
+					if not rightGrabObj.Anchored then
+						local holdPos = headCF.Position + lookDir * rightGrabDist + camRot.RightVector * 1.1
+						rightGrabObj.AssemblyLinearVelocity = (holdPos - rightGrabObj.Position) * 40
+						rightGrabObj.AssemblyAngularVelocity *= 0.65
+					end
+					rHandCF = rightGrabObj.CFrame * rightGrabLocalOffset
+				else
+					rHandCF = CFrame.new(headCF.Position + lookDir * 5.2 + camRot.RightVector * 1.1) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+				end
+			else
+				rHandCF = CFrame.new(headFrame:PointToWorldSpace(Vector3.new(2, -2, -3.5))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+			end
+		end
+
+		local lShoulderSocket = torsoCF:PointToWorldSpace(Vector3.new(-1.45, 0.75, 0))
+		local rShoulderSocket = torsoCF:PointToWorldSpace(Vector3.new(1.45, 0.75, 0))
+		local lUpperCF, lElbowPos, lForeCF = solveTwoBone(lShoulderSocket, lHandCF.Position, 2.0, 2.0, -torsoCF.LookVector - torsoCF.RightVector * 0.4)
+		local rUpperCF, rElbowPos, rForeCF = solveTwoBone(rShoulderSocket, rHandCF.Position, 2.0, 2.0, -torsoCF.LookVector + torsoCF.RightVector * 0.4)
+
+		targets["Left Arm"]      = lUpperCF
+		targets["Left Elbow"]    = CFrame.new(lElbowPos)
+		targets["Left Forearm"]  = lForeCF
+		targets["Left Hand"]     = lHandCF
+
+		targets["Right Arm"]     = rUpperCF
+		targets["Right Elbow"]   = CFrame.new(rElbowPos)
+		targets["Right Forearm"] = rForeCF
+		targets["Right Hand"]    = rHandCF
+
+		for name, cf in pairs(targets) do
+			if f3xMap[name] then f3xMap[name].cf = cf end
+		end
+
+		if not syncing and (os.clock() - lastSync >= 0.03) then
+			lastSync = os.clock(); syncing = true
+			local batch = {}
+			for _, entry in pairs(f3xMap) do
+				if entry.part then
+					table.insert(batch, { Part = entry.part, CFrame = entry.cf, Size = entry.def.Size })
+				end
+			end
+			if leftGrabObj and leftGrabObj.Parent and not leftGrabObj.Locked and not leftGrabHum then
+				table.insert(batch, { Part = leftGrabObj, CFrame = CFrame.new(headCF.Position + lookDir * leftGrabDist + camRot.RightVector * -1.1), Size = leftGrabObj.Size })
+			end
+			if rightGrabObj and rightGrabObj.Parent and not rightGrabObj.Locked and not rightGrabHum then
+				table.insert(batch, { Part = rightGrabObj, CFrame = CFrame.new(headCF.Position + lookDir * rightGrabDist + camRot.RightVector * 1.1), Size = rightGrabObj.Size })
+			end
+			task.spawn(function() pcall(function() endpoint:InvokeServer("SyncResize", batch) end); syncing = false end)
+		end
+	end)
+end
+
+btnToggleRig.MouseButton1Click:Connect(function()
+	local ep = findF3XEndpoint()
+	if not ep then
+		btnToggleRig.Text = "Need F3X / Btools!"
+		btnToggleRig.BackgroundColor3 = Color3.fromRGB(175, 50, 50)
+		task.wait(2)
+		btnToggleRig.Text = "Start 'The Future'"
+		btnToggleRig.BackgroundColor3 = Color3.fromRGB(45, 155, 85)
+		return
+	end
+	rigActive = not rigActive
+	if rigActive then
+		btnToggleRig.Text = "Stop 'The Future'"
+		btnToggleRig.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+		task.spawn(function() startTheFutureRig(ep) end)
+	else
+		btnToggleRig.Text = "Start 'The Future'"
+		btnToggleRig.BackgroundColor3 = Color3.fromRGB(45, 155, 85)
+		destroyF3XRig(ep)
+	end
+end)
