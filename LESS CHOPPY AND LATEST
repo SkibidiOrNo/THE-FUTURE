@@ -43,15 +43,30 @@ local function findF3XEndpoint()
 end
 
 local topBar = Instance.new("Frame")
-topBar.Size, topBar.Position, topBar.BackgroundTransparency, topBar.Parent = UDim2.new(0, 574, 0, 40), UDim2.new(0.5, -287, 0, 48), 1, screenGui
+topBar.Size, topBar.Position, topBar.BackgroundTransparency, topBar.Parent = UDim2.new(0, 690, 0, 40), UDim2.new(0.5, -345, 0, 48), 1, screenGui
 
-local btnToggleRig     = makeBtn(topBar, "Spawn Rig", UDim2.new(0, 118, 0, 38), UDim2.new(0, 0, 0, 0), Color3.fromRGB(45, 155, 85), 13)
-local btnControlSwitch = makeBtn(topBar, "Control: Rig", UDim2.new(0, 126, 0, 38), UDim2.new(0, 124, 0, 0), Color3.fromRGB(220, 135, 35), 13)
-local btnPovToggle     = makeBtn(topBar, "POV: 1st (V)", UDim2.new(0, 102, 0, 38), UDim2.new(0, 256, 0, 0), Color3.fromRGB(75, 95, 165), 13)
-local btnRagdoll       = makeBtn(topBar, "Ragdoll (R)", UDim2.new(0, 102, 0, 38), UDim2.new(0, 364, 0, 0), Color3.fromRGB(165, 95, 55), 13)
-local btnEditor        = makeBtn(topBar, "Edit Rig", UDim2.new(0, 96, 0, 38), UDim2.new(0, 472, 0, 0), Color3.fromRGB(60, 145, 175), 13)
+local btnToggleRig     = makeBtn(topBar, "Spawn Rig", UDim2.new(0, 108, 0, 38), UDim2.new(0, 0, 0, 0), Color3.fromRGB(45, 155, 85), 13)
+local btnControlSwitch = makeBtn(topBar, "Control: Rig", UDim2.new(0, 114, 0, 38), UDim2.new(0, 114, 0, 0), Color3.fromRGB(220, 135, 35), 13)
+local btnViewMode      = makeBtn(topBar, "View: Client", UDim2.new(0, 114, 0, 38), UDim2.new(0, 234, 0, 0), Color3.fromRGB(55, 145, 165), 13)
+local btnPovToggle     = makeBtn(topBar, "POV: 1st (V)", UDim2.new(0, 96, 0, 38), UDim2.new(0, 354, 0, 0), Color3.fromRGB(75, 95, 165), 13)
+local btnRagdoll       = makeBtn(topBar, "Ragdoll (R)", UDim2.new(0, 96, 0, 38), UDim2.new(0, 456, 0, 0), Color3.fromRGB(165, 95, 55), 13)
+local btnEditor        = makeBtn(topBar, "Edit Rig", UDim2.new(0, 86, 0, 38), UDim2.new(0, 558, 0, 0), Color3.fromRGB(95, 115, 185), 13)
 
 btnControlSwitch.Visible = false
+btnViewMode.Visible = false
+
+local lagLabel = Instance.new("TextLabel")
+lagLabel.Size = UDim2.new(0, 260, 0, 24)
+lagLabel.Position = UDim2.new(0.5, -130, 0, 92)
+lagLabel.BackgroundColor3 = Color3.fromRGB(20, 24, 32)
+lagLabel.BackgroundTransparency = 0.25
+lagLabel.TextColor3 = Color3.fromRGB(120, 235, 255)
+lagLabel.Font = Enum.Font.Code
+lagLabel.TextSize = 12
+lagLabel.Text = "Server Sync Delay: 0 ms"
+lagLabel.Visible = false
+lagLabel.Parent = screenGui
+Instance.new("UICorner", lagLabel).CornerRadius = UDim.new(0, 6)
 
 local mobPad = Instance.new("Frame")
 mobPad.Size, mobPad.Position, mobPad.BackgroundTransparency, mobPad.Visible, mobPad.Parent = UDim2.new(0, 168, 0, 300), UDim2.new(1, -184, 1, -315), 1, false, screenGui
@@ -73,20 +88,24 @@ local rigSpawned, controllingRig = false, false
 local thirdPerson, isRagdoll = false, false
 local isSprinting, isCrouching = false, false
 local emoting, emoteEnd = false, 0
+local viewMode = 1
+
 local leftGrabHeld, rightGrabHeld = false, false
 local leftGrabObj, rightGrabObj = nil, nil
 local leftGrabHum, rightGrabHum = nil, nil
-local leftGrabSeat, rightGrabSeat = nil, nil
+local leftGrabWeld, rightGrabWeld = nil, nil
 local leftGrabWall, rightGrabWall = false, false
 local leftGrabLocalOffset, rightGrabLocalOffset = CFrame.new(), CFrame.new()
 local leftGrabDist, rightGrabDist = 6, 6
-local REACH = 8.0
+
+local REACH = 8.5
 local camYaw, camPitch = 0, 0
 local camOfs, camTrs = 0, 1
 local lookingTouch = nil
 local savedPlayerCF = nil
 local activeEndpoint = nil
 local f3xMap = {}
+local serverGhostMap = {}
 
 local rigPos = Vector3.zero
 local rigVel = Vector3.zero
@@ -111,25 +130,31 @@ local function updateMoveButtons()
 	btnPovToggle.BackgroundColor3 = thirdPerson and Color3.fromRGB(145, 85, 175) or Color3.fromRGB(75, 95, 165)
 	btnControlSwitch.Text = controllingRig and "Control: Rig" or "Control: Player"
 	btnControlSwitch.BackgroundColor3 = controllingRig and Color3.fromRGB(220, 135, 35) or Color3.fromRGB(65, 155, 115)
+	local vmNames = { "View: Client", "View: Both", "View: Server" }
+	btnViewMode.Text = vmNames[viewMode]
+	btnViewMode.BackgroundColor3 = (viewMode == 1) and Color3.fromRGB(55, 145, 165) or ((viewMode == 2) and Color3.fromRGB(165, 105, 215) or Color3.fromRGB(215, 115, 55))
+	lagLabel.Visible = rigSpawned and (viewMode ~= 1)
 end
+
+btnViewMode.MouseButton1Click:Connect(function()
+	viewMode = (viewMode % 3) + 1
+	for _, gPart in pairs(serverGhostMap) do
+		if gPart then gPart.Transparency = (viewMode == 2) and 0.55 or 1 end
+	end
+	updateMoveButtons()
+end)
 
 local function releaseGrab(side)
 	if side == "L" then
 		leftGrabHeld = false
-		if leftGrabHum and leftGrabHum.Parent then leftGrabHum.Sit = false; leftGrabHum.PlatformStand = false end
-		if leftGrabSeat and activeEndpoint then
-			local s = leftGrabSeat
-			task.spawn(function() pcall(function() activeEndpoint:InvokeServer("Remove", { s }) end) end)
-		end
-		leftGrabObj, leftGrabHum, leftGrabSeat, leftGrabWall = nil, nil, nil, false
+		if leftGrabWeld and leftGrabWeld.Parent then leftGrabWeld:Destroy() end
+		if leftGrabHum and leftGrabHum.Parent then leftGrabHum.PlatformStand = false end
+		leftGrabObj, leftGrabHum, leftGrabWeld, leftGrabWall = nil, nil, nil, false
 	else
 		rightGrabHeld = false
-		if rightGrabHum and rightGrabHum.Parent then rightGrabHum.Sit = false; rightGrabHum.PlatformStand = false end
-		if rightGrabSeat and activeEndpoint then
-			local s = rightGrabSeat
-			task.spawn(function() pcall(function() activeEndpoint:InvokeServer("Remove", { s }) end) end)
-		end
-		rightGrabObj, rightGrabHum, rightGrabSeat, rightGrabWall = nil, nil, nil, false
+		if rightGrabWeld and rightGrabWeld.Parent then rightGrabWeld:Destroy() end
+		if rightGrabHum and rightGrabHum.Parent then rightGrabHum.PlatformStand = false end
+		rightGrabObj, rightGrabHum, rightGrabWeld, rightGrabWall = nil, nil, nil, false
 	end
 	updateMoveButtons()
 end
@@ -240,7 +265,7 @@ Instance.new("UICorner", editorPanel).CornerRadius = UDim.new(0, 12)
 
 btnEditor.MouseButton1Click:Connect(function()
 	editorPanel.Visible = not editorPanel.Visible
-	btnEditor.BackgroundColor3 = editorPanel.Visible and Color3.fromRGB(220, 145, 35) or Color3.fromRGB(60, 145, 175)
+	btnEditor.BackgroundColor3 = editorPanel.Visible and Color3.fromRGB(220, 145, 35) or Color3.fromRGB(95, 115, 185)
 end)
 
 local function makeLabel(parent, txt, y)
@@ -388,6 +413,10 @@ end
 
 local function linkRagdollParts(p0, p1, offset0, offset1, isBall)
 	if not p0 or not p1 then return end
+	local noCol = Instance.new("NoCollisionConstraint", p0)
+	noCol.Part0, noCol.Part1 = p0, p1
+	table.insert(ragdollJoints, noCol)
+
 	local a0 = Instance.new("Attachment", p0)
 	a0.Position = offset0
 	local a1 = Instance.new("Attachment", p1)
@@ -398,7 +427,10 @@ local function linkRagdollParts(p0, p1, offset0, offset1, isBall)
 		local bs = Instance.new("BallSocketConstraint", p0)
 		bs.Attachment0, bs.Attachment1 = a0, a1
 		bs.LimitsEnabled = true
-		bs.UpperAngle = 75
+		bs.UpperAngle = 55
+		bs.TwistLimitsEnabled = true
+		bs.TwistLowerAngle = -35
+		bs.TwistUpperAngle = 35
 		table.insert(ragdollJoints, bs)
 	else
 		local wc = Instance.new("WeldConstraint", p0)
@@ -408,21 +440,38 @@ local function linkRagdollParts(p0, p1, offset0, offset1, isBall)
 end
 
 local function setPhysicalRagdoll(enable)
+	if enable == isRagdoll then return end
 	isRagdoll = enable
 	clearRagdollJoints()
-	local anchorBatch, colBatch = {}, {}
+	local anchorBatch, colBatch, restoreBatch = {}, {}, {}
 
 	if enable then
 		local t = f3xMap["TorsoUpper"] and f3xMap["TorsoUpper"].part
-		if not t then return end
+		if not t then isRagdoll = false; return end
+
+		local allParts = {}
+		for _, entry in pairs(f3xMap) do
+			if entry.part then table.insert(allParts, entry.part) end
+		end
+		for i = 1, #allParts do
+			for j = i + 1, #allParts do
+				local nc = Instance.new("NoCollisionConstraint", allParts[i])
+				nc.Part0, nc.Part1 = allParts[i], allParts[j]
+				table.insert(ragdollJoints, nc)
+			end
+		end
+
 		for _, entry in pairs(f3xMap) do
 			if entry.part then
 				entry.part.Anchored = false
 				entry.part.CanCollide = entry.def.Collide or false
+				entry.part.AssemblyLinearVelocity = Vector3.zero
+				entry.part.AssemblyAngularVelocity = Vector3.zero
 				table.insert(anchorBatch, { Part = entry.part, Anchored = false })
 				table.insert(colBatch, { Part = entry.part, CanCollide = entry.def.Collide or false })
 			end
 		end
+
 		local function gp(n) return f3xMap[n] and f3xMap[n].part end
 		linkRagdollParts(t, gp("ShoulderFill"), Vector3.new(0, 1.25, 0), Vector3.zero, false)
 		linkRagdollParts(t, gp("ShoulderL"), Vector3.new(-0.5, 1.0, 0), Vector3.zero, false)
@@ -449,14 +498,21 @@ local function setPhysicalRagdoll(enable)
 		linkRagdollParts(gp("Right Leg"), gp("Right Knee"), Vector3.new(-1.5, 0, 0), Vector3.zero, false)
 		linkRagdollParts(gp("Right Leg"), gp("Right Foreleg"), Vector3.new(-1.5, 0, 0), Vector3.new(1.5, 0, 0), true)
 		linkRagdollParts(gp("Right Foreleg"), gp("Right Foot"), Vector3.new(-1.6, 0, 0), Vector3.zero, false)
-		t.AssemblyLinearVelocity = rigVel + Vector3.new(0, 8, 0)
+		t.AssemblyLinearVelocity = rigVel * 0.6 + Vector3.new(0, 6, 0)
 	else
 		local t = f3xMap["TorsoUpper"] and f3xMap["TorsoUpper"].part
-		if t then rigPos = t.Position + Vector3.new(0, 3.5, 0); rigVel = Vector3.zero end
+		if t then
+			rigPos = t.Position + Vector3.new(0, 4.2, 0)
+			rigVel = Vector3.zero
+		end
 		for _, entry in pairs(f3xMap) do
 			if entry.part then
 				entry.part.Anchored = true
+				entry.part.AssemblyLinearVelocity = Vector3.zero
+				entry.part.AssemblyAngularVelocity = Vector3.zero
+				entry.part.CFrame = CFrame.new(rigPos)
 				table.insert(anchorBatch, { Part = entry.part, Anchored = true })
+				table.insert(restoreBatch, { Part = entry.part, CFrame = CFrame.new(rigPos), Size = entry.def.Size })
 			end
 		end
 	end
@@ -466,6 +522,7 @@ local function setPhysicalRagdoll(enable)
 			pcall(function()
 				activeEndpoint:InvokeServer("SyncAnchor", anchorBatch)
 				if #colBatch > 0 then activeEndpoint:InvokeServer("SyncCollision", colBatch) end
+				if #restoreBatch > 0 then activeEndpoint:InvokeServer("SyncResize", restoreBatch) end
 			end)
 		end)
 	end
@@ -542,6 +599,10 @@ local function destroyF3XRig(endpoint)
 	for _, entry in pairs(f3xMap) do
 		if entry.part then table.insert(list, entry.part) end
 	end
+	for _, gPart in pairs(serverGhostMap) do
+		if gPart then gPart:Destroy() end
+	end
+	serverGhostMap = {}
 	if #list > 0 and endpoint then
 		task.spawn(function() pcall(function() endpoint:InvokeServer("Remove", list) end) end)
 	end
@@ -549,29 +610,11 @@ local function destroyF3XRig(endpoint)
 	activeEndpoint = nil
 	rigSpawned = false
 	btnControlSwitch.Visible = false
+	btnViewMode.Visible = false
+	lagLabel.Visible = false
 end
 
-local function createHandSeat(ep, cf)
-	if not ep then return nil end
-	local ok, seat = pcall(function() return ep:InvokeServer("CreatePart", "Seat", cf, workspace) end)
-	if ok and seat then
-		seat.Transparency = 1
-		seat.CanCollide = false
-		seat.Anchored = true
-		task.spawn(function()
-			pcall(function()
-				ep:InvokeServer("SyncAnchor", { { Part = seat, Anchored = true } })
-				ep:InvokeServer("SyncCollision", { { Part = seat, CanCollide = false } })
-				ep:InvokeServer("SyncTransparency", { { Part = seat, Transparency = 1 } })
-				ep:InvokeServer("SyncResize", { { Part = seat, CFrame = cf, Size = Vector3.new(1.5, 0.5, 1.5) } })
-			end)
-		end)
-		return seat
-	end
-	return nil
-end
-
-local function tryGrabTarget(origin, dir, excludeParts, handCF)
+local function tryGrabTarget(origin, dir, excludeParts, handPart)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = excludeParts
@@ -584,43 +627,61 @@ local function tryGrabTarget(origin, dir, excludeParts, handCF)
 		local dist = math.clamp(res.Distance, 2.5, REACH)
 		local model = hitPart:FindFirstAncestorOfClass("Model")
 		local targetHum = model and model:FindFirstChildOfClass("Humanoid")
-		local targetRoot = model and model:FindFirstChild("HumanoidRootPart")
-		if targetHum and targetRoot and model ~= player.Character then
-			local seat = createHandSeat(activeEndpoint, handCF)
-			if seat and seat:IsA("Seat") then pcall(function() seat:Sit(targetHum) end) end
-			return targetRoot, res.Position, res.Normal, dist, targetHum, seat, false
+		if targetHum and model ~= player.Character then
+			targetHum.PlatformStand = true
+			local weld = nil
+			if handPart then
+				hitPart.CFrame = handPart.CFrame
+				weld = Instance.new("WeldConstraint", handPart)
+				weld.Part0 = handPart
+				weld.Part1 = hitPart
+			end
+			return hitPart, res.Position, res.Normal, dist, targetHum, weld, false
 		end
 		return hitPart, res.Position, res.Normal, dist, nil, nil, hitPart.Anchored
 	end
 	return nil, origin + dir * 4.5, Vector3.yAxis, 4.5, nil, nil, false
 end
 
-local function flingGrabbed(side, dir)
+local function flingGrabbed(side, originPos, dir)
 	local obj = (side == "L") and leftGrabObj or rightGrabObj
 	local hum = (side == "L") and leftGrabHum or rightGrabHum
 	releaseGrab(side)
 	if hum and hum.Parent then
-		hum.Sit = false
 		hum.PlatformStand = false
 		hum:ChangeState(Enum.HumanoidStateType.Physics)
 	end
 	if obj and obj.Parent and not obj.Anchored then
 		pcall(function()
-			obj.AssemblyLinearVelocity = dir * 185 + Vector3.new(0, 52, 0)
-			obj.AssemblyAngularVelocity = Vector3.new(math.random(-24, 24), math.random(-24, 24), math.random(-24, 24))
+			obj.AssemblyLinearVelocity = dir * 185 + Vector3.new(0, 50, 0)
+			obj.AssemblyAngularVelocity = Vector3.new(math.random(-22, 22), math.random(-22, 22), math.random(-22, 22))
 		end)
+		if activeEndpoint and not obj.Locked then
+			local ep = activeEndpoint
+			local startPos = obj.Position
+			task.spawn(function()
+				for step = 1, 6 do
+					if not obj or not obj.Parent then break end
+					local nextCF = CFrame.new(startPos + dir * (step * 9) + Vector3.new(0, step * 1.4 - (step * step * 0.25), 0)) * (obj.CFrame - obj.Position)
+					obj.CFrame = nextCF
+					pcall(function() ep:InvokeServer("SyncResize", { { Part = obj, CFrame = nextCF, Size = obj.Size } }) end)
+					task.wait(0.025)
+				end
+			end)
+		end
 	end
 end
 
 btnThrow.MouseButton1Click:Connect(function()
 	local look = camera.CFrame.LookVector
-	if leftGrabObj or leftGrabHeld then flingGrabbed("L", look) end
-	if rightGrabObj or rightGrabHeld then flingGrabbed("R", look) end
+	local headP = (f3xMap["Head"] and f3xMap["Head"].part and f3xMap["Head"].part.Position) or rigPos
+	if leftGrabObj or leftGrabHeld then flingGrabbed("L", headP, look) end
+	if rightGrabObj or rightGrabHeld then flingGrabbed("R", headP, look) end
 end)
 
 local function solveTwoBone(rootPos, rawEndPos, len1, len2, bendDir)
 	local toEnd = rawEndPos - rootPos
-	local maxReach = (len1 + len2) - 0.08
+	local maxReach = (len1 + len2) - 0.04
 	local dist = math.clamp(toEnd.Magnitude, 0.35, maxReach)
 	local dir = (toEnd.Magnitude > 0.001) and toEnd.Unit or Vector3.new(0, -1, 0)
 	local clampedEnd = rootPos + dir * dist
@@ -661,7 +722,19 @@ local function startTheFutureRig(endpoint)
 			if ok and part then
 				table.insert(excludeList, part)
 				part.CanCollide = def.Collide or false
-				f3xMap[def.Name] = { part = part, def = def, cf = CFrame.new(rigPos) }
+				f3xMap[def.Name] = { part = part, def = def, cf = CFrame.new(rigPos), serverCF = CFrame.new(rigPos) }
+
+				local ghost = Instance.new("Part")
+				ghost.Shape = (def.Shape == "Ball" and Enum.PartType.Ball) or (def.Shape == "Cylinder" and Enum.PartType.Cylinder) or Enum.PartType.Block
+				ghost.Size = def.Size
+				ghost.Color = Color3.fromRGB(0, 235, 255)
+				ghost.Material = Enum.Material.Neon
+				ghost.Transparency = (viewMode == 2) and 0.55 or 1
+				ghost.Anchored = true
+				ghost.CanCollide = false
+				ghost.Parent = workspace
+				serverGhostMap[def.Name] = ghost
+
 				table.insert(anchorBatch, { Part = part, Anchored = true })
 				table.insert(colBatch, { Part = part, CanCollide = def.Collide or false })
 				table.insert(matBatch, { Part = part, Material = Enum.Material.SmoothPlastic })
@@ -695,6 +768,7 @@ local function startTheFutureRig(endpoint)
 
 	rigSpawned = true
 	btnControlSwitch.Visible = true
+	btnViewMode.Visible = true
 	setRigControlMode(true)
 
 	local _, initYaw, _ = root.CFrame:ToEulerAnglesYXZ()
@@ -705,10 +779,11 @@ local function startTheFutureRig(endpoint)
 	local leftFootGoal = rigPos + Vector3.new(-0.52, -5.75, 0)
 	local rightFootGoal = rigPos + Vector3.new(0.52, -5.75, 0)
 	local leftFootPos, rightFootPos = leftFootGoal, rightFootGoal
-	local lHandPos = rigPos + Vector3.new(-1.8, 0.5, -2.5)
-	local rHandPos = rigPos + Vector3.new(1.8, 0.5, -2.5)
+	local lHandPos = rigPos + Vector3.new(-1.8, 0.2, -3.2)
+	local rHandPos = rigPos + Vector3.new(1.8, 0.2, -3.2)
 	local smoothRigPos = rigPos
 	local lastSync, syncing = 0, false
+	local lastPingMs = 0
 
 	rigConn = RunService.RenderStepped:Connect(function(dt)
 		dt = math.min(dt, 0.05)
@@ -771,7 +846,7 @@ local function startTheFutureRig(endpoint)
 			rigGrounded = false
 		else
 			local wishVel = moveInput * targetWalk
-			local horizVel = Vector3.new(rigVel.X, 0, rigVel.Z):Lerp(wishVel, math.clamp(dt * 18, 0, 1))
+			local horizVel = Vector3.new(rigVel.X, 0, rigVel.Z):Lerp(wishVel, math.clamp(dt * 20, 0, 1))
 			rigVel = Vector3.new(horizVel.X, rigVel.Y, horizVel.Z)
 
 			local horizStep = Vector3.new(rigVel.X, 0, rigVel.Z) * dt
@@ -787,7 +862,7 @@ local function startTheFutureRig(endpoint)
 			if floorRay and rigVel.Y <= 0.5 then
 				rigGrounded = true
 				local desiredY = floorRay.Position.Y + effectiveStandHeight
-				rigPos = Vector3.new(rigPos.X, lerp(rigPos.Y, desiredY, math.clamp(dt * 26, 0, 1)), rigPos.Z)
+				rigPos = Vector3.new(rigPos.X, lerp(rigPos.Y, desiredY, math.clamp(dt * 28, 0, 1)), rigPos.Z)
 				rigVel = Vector3.new(rigVel.X, 0, rigVel.Z)
 			else
 				rigGrounded = false
@@ -801,7 +876,8 @@ local function startTheFutureRig(endpoint)
 		end
 
 		rigPos = rigPos + rigVel * dt
-		smoothRigPos = smoothRigPos:Lerp(rigPos, math.clamp(dt * 32, 0, 1))
+		smoothRigPos = smoothRigPos:Lerp(rigPos, math.clamp(dt * 36, 0, 1))
+
 		local torsoCF = CFrame.new(smoothRigPos) * flatYaw * CFrame.Angles(camPitch, 0, 0)
 		if isCrouching then torsoCF = torsoCF * CFrame.Angles(math.rad(-20), 0, 0) end
 
@@ -842,7 +918,6 @@ local function startTheFutureRig(endpoint)
 		targets["Neck"]         = torsoCF * CFrame.new(0, 1.35, 0) * CFrame.Angles(0, 0, math.pi / 2)
 		targets["Head"]         = headCF
 		targets["Handle"]       = headCF * (currentHat.Offset or CFrame.new(0, 0.80, -0.30))
-
 		local flatVel = Vector3.new(rigVel.X, 0, rigVel.Z)
 		local speed = flatVel.Magnitude
 		stepTimer += dt
@@ -879,8 +954,8 @@ local function startTheFutureRig(endpoint)
 			end
 		end
 
-		leftFootPos = leftFootPos:Lerp(leftFootGoal, math.clamp(dt * 28, 0, 1))
-		rightFootPos = rightFootPos:Lerp(rightFootGoal, math.clamp(dt * 28, 0, 1))
+		leftFootPos = leftFootPos:Lerp(leftFootGoal, math.clamp(dt * 30, 0, 1))
+		rightFootPos = rightFootPos:Lerp(rightFootGoal, math.clamp(dt * 30, 0, 1))
 
 		local lHipSocket = hipsCF:PointToWorldSpace(Vector3.new(-0.52, 0, 0))
 		local rHipSocket = hipsCF:PointToWorldSpace(Vector3.new(0.52, 0, 0))
@@ -900,6 +975,8 @@ local function startTheFutureRig(endpoint)
 
 		local lookDir = camRot.LookVector
 		local lGoalHandCF, rGoalHandCF
+		local lHandPart = f3xMap["Left Hand"] and f3xMap["Left Hand"].part
+		local rHandPart = f3xMap["Right Hand"] and f3xMap["Right Hand"].part
 
 		if emoting then
 			lGoalHandCF = CFrame.new(headFrame:PointToWorldSpace(Vector3.new(-2 - math.sin(tick() * 50) * 2, -1, -3))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
@@ -907,8 +984,8 @@ local function startTheFutureRig(endpoint)
 		else
 			if leftGrabHeld and controllingRig then
 				if not leftGrabObj or not leftGrabObj.Parent then
-					local hit, pos, norm, dist, pHum, seat, isWall = tryGrabTarget(headCF.Position, lookDir, excludeList, CFrame.new(lHandPos))
-					leftGrabObj, leftGrabDist, leftGrabHum, leftGrabSeat, leftGrabWall = hit, dist, pHum, seat, isWall
+					local hit, pos, norm, dist, pHum, weld, isWall = tryGrabTarget(headCF.Position, lookDir, excludeList, lHandPart)
+					leftGrabObj, leftGrabDist, leftGrabHum, leftGrabWeld, leftGrabWall = hit, dist, pHum, weld, isWall
 					if hit then
 						local gripCF = hit.Anchored
 							and (CFrame.new(pos, pos + norm) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(math.pi / 2, 0, 0) * CFrame.new(0, 0.3, 0))
@@ -917,27 +994,18 @@ local function startTheFutureRig(endpoint)
 					end
 				end
 				if leftGrabObj and leftGrabObj.Parent then
-					if leftGrabHum and leftGrabHum.Parent then
-						if leftGrabSeat and leftGrabSeat:IsA("Seat") and leftGrabSeat.Occupant ~= leftGrabHum then
-							pcall(function() leftGrabSeat:Sit(leftGrabHum) end)
-						end
-					elseif not leftGrabObj.Anchored then
-						local holdPos = headCF.Position + lookDir * math.min(leftGrabDist, 4.8) + camRot.RightVector * -1.0
-						leftGrabObj.AssemblyLinearVelocity = (holdPos - leftGrabObj.Position) * 75
-						leftGrabObj.AssemblyAngularVelocity *= 0.55
-					end
-					lGoalHandCF = leftGrabWall and (leftGrabObj.CFrame * leftGrabLocalOffset) or (CFrame.new(headCF.Position + lookDir * 4.2 + camRot.RightVector * -1.0) * camRot * CFrame.Angles(math.pi / 2, 0, 0))
+					lGoalHandCF = leftGrabWall and (leftGrabObj.CFrame * leftGrabLocalOffset) or (CFrame.new(headCF.Position + lookDir * 4.4 + camRot.RightVector * -1.1) * camRot * CFrame.Angles(math.pi / 2, 0, 0))
 				else
-					lGoalHandCF = CFrame.new(headCF.Position + lookDir * 4.2 + camRot.RightVector * -1.0) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+					lGoalHandCF = CFrame.new(headCF.Position + lookDir * 4.4 + camRot.RightVector * -1.1) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
 				end
 			else
-				lGoalHandCF = CFrame.new(headFrame:PointToWorldSpace(Vector3.new(-1.8, -1.8, -3.0))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+				lGoalHandCF = CFrame.new(headFrame:PointToWorldSpace(Vector3.new(-1.75, -2.05, -3.55))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
 			end
 
 			if rightGrabHeld and controllingRig then
 				if not rightGrabObj or not rightGrabObj.Parent then
-					local hit, pos, norm, dist, pHum, seat, isWall = tryGrabTarget(headCF.Position, lookDir, excludeList, CFrame.new(rHandPos))
-					rightGrabObj, rightGrabDist, rightGrabHum, rightGrabSeat, rightGrabWall = hit, dist, pHum, seat, isWall
+					local hit, pos, norm, dist, pHum, weld, isWall = tryGrabTarget(headCF.Position, lookDir, excludeList, rHandPart)
+					rightGrabObj, rightGrabDist, rightGrabHum, rightGrabWeld, rightGrabWall = hit, dist, pHum, weld, isWall
 					if hit then
 						local gripCF = hit.Anchored
 							and (CFrame.new(pos, pos + norm) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(math.pi / 2, 0, 0) * CFrame.new(0, 0.3, 0))
@@ -946,31 +1014,26 @@ local function startTheFutureRig(endpoint)
 					end
 				end
 				if rightGrabObj and rightGrabObj.Parent then
-					if rightGrabHum and rightGrabHum.Parent then
-						if rightGrabSeat and rightGrabSeat:IsA("Seat") and rightGrabSeat.Occupant ~= rightGrabHum then
-							pcall(function() rightGrabSeat:Sit(rightGrabHum) end)
-						end
-					elseif not rightGrabObj.Anchored then
-						local holdPos = headCF.Position + lookDir * math.min(rightGrabDist, 4.8) + camRot.RightVector * 1.0
-						rightGrabObj.AssemblyLinearVelocity = (holdPos - rightGrabObj.Position) * 75
-						rightGrabObj.AssemblyAngularVelocity *= 0.55
-					end
-					rGoalHandCF = rightGrabWall and (rightGrabObj.CFrame * rightGrabLocalOffset) or (CFrame.new(headCF.Position + lookDir * 4.2 + camRot.RightVector * 1.0) * camRot * CFrame.Angles(math.pi / 2, 0, 0))
+					rGoalHandCF = rightGrabWall and (rightGrabObj.CFrame * rightGrabLocalOffset) or (CFrame.new(headCF.Position + lookDir * 4.4 + camRot.RightVector * 1.1) * camRot * CFrame.Angles(math.pi / 2, 0, 0))
 				else
-					rGoalHandCF = CFrame.new(headCF.Position + lookDir * 4.2 + camRot.RightVector * 1.0) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+					rGoalHandCF = CFrame.new(headCF.Position + lookDir * 4.4 + camRot.RightVector * 1.1) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
 				end
 			else
-				rGoalHandCF = CFrame.new(headFrame:PointToWorldSpace(Vector3.new(1.8, -1.8, -3.0))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
+				rGoalHandCF = CFrame.new(headFrame:PointToWorldSpace(Vector3.new(1.75, -2.05, -3.55))) * camRot * CFrame.Angles(math.pi / 2, 0, 0)
 			end
 		end
 
-		lHandPos = lHandPos:Lerp(lGoalHandCF.Position, math.clamp(dt * 18, 0, 1))
-		rHandPos = rHandPos:Lerp(rGoalHandCF.Position, math.clamp(dt * 18, 0, 1))
+		lHandPos = lHandPos:Lerp(lGoalHandCF.Position, math.clamp(dt * 20, 0, 1))
+		rHandPos = rHandPos:Lerp(rGoalHandCF.Position, math.clamp(dt * 20, 0, 1))
+
+		local armSway = math.sin(tick() * 2.6) * 0.16
+		local lElbowBend = -torsoCF.LookVector * 0.65 - torsoCF.RightVector * (0.28 + armSway) + Vector3.new(0, armSway * 0.5, 0)
+		local rElbowBend = -torsoCF.LookVector * 0.65 + torsoCF.RightVector * (0.28 + armSway) - Vector3.new(0, armSway * 0.5, 0)
 
 		local lShoulderSocket = torsoCF:PointToWorldSpace(Vector3.new(-1.45, 0.75, 0))
 		local rShoulderSocket = torsoCF:PointToWorldSpace(Vector3.new(1.45, 0.75, 0))
-		local lUpperCF, lElbowPos, lForeCF, lClampedWrist = solveTwoBone(lShoulderSocket, lHandPos, 2.0, 2.0, -torsoCF.LookVector - torsoCF.RightVector * 0.4)
-		local rUpperCF, rElbowPos, rForeCF, rClampedWrist = solveTwoBone(rShoulderSocket, rHandPos, 2.0, 2.0, -torsoCF.LookVector + torsoCF.RightVector * 0.4)
+		local lUpperCF, lElbowPos, lForeCF, lClampedWrist = solveTwoBone(lShoulderSocket, lHandPos, 2.0, 2.0, lElbowBend)
+		local rUpperCF, rElbowPos, rForeCF, rClampedWrist = solveTwoBone(rShoulderSocket, rHandPos, 2.0, 2.0, rElbowBend)
 
 		targets["Left Arm"]      = lUpperCF
 		targets["Left Elbow"]    = CFrame.new(lElbowPos)
@@ -982,39 +1045,73 @@ local function startTheFutureRig(endpoint)
 		targets["Right Forearm"] = rForeCF
 		targets["Right Hand"]    = CFrame.new(rClampedWrist) * (rGoalHandCF - rGoalHandCF.Position)
 
-		if leftGrabSeat and leftGrabSeat.Parent then leftGrabSeat.CFrame = targets["Left Hand"] end
-		if rightGrabSeat and rightGrabSeat.Parent then rightGrabSeat.CFrame = targets["Right Hand"] end
+		local lHeldObjCF, rHeldObjCF = nil, nil
+		if leftGrabObj and leftGrabObj.Parent and not leftGrabObj.Anchored then
+			if leftGrabHum and leftGrabHum.Parent then
+				leftGrabObj.CFrame = targets["Left Hand"]
+				lHeldObjCF = targets["Left Hand"]
+			else
+				lHeldObjCF = CFrame.new(lClampedWrist + lookDir * 1.6) * camRot
+				leftGrabObj.AssemblyLinearVelocity = (lHeldObjCF.Position - leftGrabObj.Position) * 85
+				leftGrabObj.AssemblyAngularVelocity *= 0.25
+				leftGrabObj.CFrame = leftGrabObj.CFrame:Lerp(lHeldObjCF, math.clamp(dt * 28, 0, 1))
+			end
+		end
 
-		local lerpAlpha = math.clamp(dt * 38, 0, 1)
+		if rightGrabObj and rightGrabObj.Parent and not rightGrabObj.Anchored then
+			if rightGrabHum and rightGrabHum.Parent then
+				rightGrabObj.CFrame = targets["Right Hand"]
+				rHeldObjCF = targets["Right Hand"]
+			else
+				rHeldObjCF = CFrame.new(rClampedWrist + lookDir * 1.6) * camRot
+				rightGrabObj.AssemblyLinearVelocity = (rHeldObjCF.Position - rightGrabObj.Position) * 85
+				rightGrabObj.AssemblyAngularVelocity *= 0.25
+				rightGrabObj.CFrame = rightGrabObj.CFrame:Lerp(rHeldObjCF, math.clamp(dt * 28, 0, 1))
+			end
+		end
+
+		local lerpAlpha = math.clamp(dt * 42, 0, 1)
 		for name, cf in pairs(targets) do
 			local entry = f3xMap[name]
 			if entry and entry.part then
 				entry.cf = cf
-				entry.part.CFrame = entry.part.CFrame:Lerp(cf, lerpAlpha)
+				if viewMode == 3 then
+					entry.part.CFrame = entry.serverCF
+				else
+					entry.part.CFrame = entry.part.CFrame:Lerp(cf, lerpAlpha)
+				end
 			end
 		end
 
 		if not syncing and (os.clock() - lastSync >= 0.015) then
 			lastSync = os.clock(); syncing = true
+			local sentAt = os.clock()
 			local batch = {}
-			for _, entry in pairs(f3xMap) do
+			local sentSnapshot = {}
+			for name, entry in pairs(f3xMap) do
 				if entry.part then
+					sentSnapshot[name] = entry.cf
 					table.insert(batch, { Part = entry.part, CFrame = entry.cf, Size = entry.def.Size })
 				end
 			end
-			if leftGrabSeat and leftGrabSeat.Parent then
-				table.insert(batch, { Part = leftGrabSeat, CFrame = targets["Left Hand"], Size = leftGrabSeat.Size })
+			if lHeldObjCF and leftGrabObj and leftGrabObj.Parent and not leftGrabObj.Locked then
+				table.insert(batch, { Part = leftGrabObj, CFrame = lHeldObjCF, Size = leftGrabObj.Size })
 			end
-			if rightGrabSeat and rightGrabSeat.Parent then
-				table.insert(batch, { Part = rightGrabSeat, CFrame = targets["Right Hand"], Size = rightGrabSeat.Size })
+			if rHeldObjCF and rightGrabObj and rightGrabObj.Parent and not rightGrabObj.Locked then
+				table.insert(batch, { Part = rightGrabObj, CFrame = rHeldObjCF, Size = rightGrabObj.Size })
 			end
-			if leftGrabObj and leftGrabObj.Parent and not leftGrabObj.Anchored and not leftGrabObj.Locked and not leftGrabHum then
-				table.insert(batch, { Part = leftGrabObj, CFrame = CFrame.new(lClampedWrist), Size = leftGrabObj.Size })
-			end
-			if rightGrabObj and rightGrabObj.Parent and not rightGrabObj.Locked and not rightGrabObj.Anchored and not rightGrabHum then
-				table.insert(batch, { Part = rightGrabObj, CFrame = CFrame.new(rClampedWrist), Size = rightGrabObj.Size })
-			end
-			task.spawn(function() pcall(function() endpoint:InvokeServer("SyncResize", batch) end); syncing = false end)
+			task.spawn(function()
+				pcall(function() endpoint:InvokeServer("SyncResize", batch) end)
+				lastPingMs = math.floor((os.clock() - sentAt) * 1000)
+				if lagLabel.Visible then
+					lagLabel.Text = string.format("Server Sync Delay: %d ms", lastPingMs)
+				end
+				for name, snapCF in pairs(sentSnapshot) do
+					if f3xMap[name] then f3xMap[name].serverCF = snapCF end
+					if serverGhostMap[name] then serverGhostMap[name].CFrame = snapCF end
+				end
+				syncing = false
+			end)
 		end
 	end)
 end
